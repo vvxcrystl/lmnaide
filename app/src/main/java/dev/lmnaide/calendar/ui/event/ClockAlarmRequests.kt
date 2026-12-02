@@ -34,9 +34,6 @@ import kotlinx.coroutines.launch
 suspend fun requestClockAlarm(context: Context, link: EventLink, edited: Boolean = false, manual: Boolean = false): String? =
     clockAlarmMessage(context.container.clockAlarms.request(context, link.eventId, link.instanceId), edited, manual)
 
-/** After saving a formerly high-importance item at a lower level. Clock doesn't follow edits. */
-const val CLOCK_ALARM_DROPPED_MESSAGE = "If Clock has an alarm for this event, delete it in Clock too."
-
 /** Uses the application context, so the toast outlives an activity that finishes right after saving. */
 fun showClockAlarmMessage(context: Context, message: String) {
     Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
@@ -86,8 +83,7 @@ fun ClockAlarmNote(modifier: Modifier = Modifier) {
             modifier = Modifier.padding(top = 1.dp).size(14.dp),
         )
         Text(
-            "Sends Clock an alarm 30 min before once it's within a day. Further out, a notification asks you to set it. " +
-                "Clock won't follow later edits, so change or delete the alarm there.",
+            "Sends a Clock alarm 30 min before when within a day.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

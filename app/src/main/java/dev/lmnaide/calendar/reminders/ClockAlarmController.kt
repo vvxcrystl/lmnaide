@@ -17,7 +17,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -92,10 +91,7 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
 
     internal fun fingerprint(occurrence: Occurrence, zone: ZoneId): String {
         val at = ClockAlarmPolicy.alarmAt(occurrence, zone).toInstant().toEpochMilli()
-        val value = "${occurrence.key}|$at|${label(occurrence)}"
-        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
-            .joinToString("") { "%02x".format(it) }
-        return "$at|$digest"
+        return "$at|${occurrence.key}|${label(occurrence)}"
     }
 
     private fun label(occurrence: Occurrence) = "${occurrence.event.title.ifBlank { "(No title)" }} — 30 min before (${occurrence.startDate})"

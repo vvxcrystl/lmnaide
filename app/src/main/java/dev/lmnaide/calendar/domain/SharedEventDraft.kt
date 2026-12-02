@@ -25,7 +25,7 @@ data class SharedEventDraft(
     companion object {
         /** Parses the untrusted query of lmnaide://add-event before opening an editable draft. */
         fun parse(query: String?, zone: ZoneId = ZoneId.systemDefault()): SharedEventDraft? = runCatching {
-            require(query != null && query.length <= 300_000)
+            require(query != null)
             val fields = query.split('&').associate { part ->
                 val pair = part.split('=', limit = 2)
                 require(pair.size == 2)

@@ -16,10 +16,4 @@ object SyncLimits {
     val MAX_DATE: LocalDate = LocalDate.of(2200, 12, 31)
 
     fun validDate(date: LocalDate): Boolean = date in MIN_DATE..MAX_DATE
-
-    fun validCalendar(name: String, keywords: String): Boolean =
-        name.isNotBlank() && name.length in 1..CALENDAR_NAME && keywords.length <= KEYWORDS
-
-    fun validReminders(reminders: List<Int>): Boolean =
-        reminders.size <= REMINDERS && reminders.all { it in 0..REMINDER_MINUTES }
 }

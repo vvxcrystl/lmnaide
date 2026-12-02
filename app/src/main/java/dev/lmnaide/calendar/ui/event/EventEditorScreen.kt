@@ -42,7 +42,6 @@ import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Repeat
 import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.Button
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -51,7 +50,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -108,12 +106,10 @@ fun EventEditorScreen(
     var dialog by rememberSaveable { mutableStateOf<EditorDialog?>(null) }
     val use24h = viewModel.use24Hour
     val requestClockAlarm = rememberClockAlarmRequester()
-    val context = LocalContext.current
     // Navigation goes first; the Clock request carries on in the activity after this screen closes.
     val afterSave: (EventLink) -> Unit = { link ->
         onSaved(link)
-        if (viewModel.droppedHighImportance) showClockAlarmMessage(context, CLOCK_ALARM_DROPPED_MESSAGE)
-        else requestClockAlarm(link, !viewModel.isNew)
+        requestClockAlarm(link, !viewModel.isNew)
     }
 
     BackHandler(enabled = viewModel.isDirty) { dialog = EditorDialog.Discard }
@@ -206,7 +202,7 @@ fun EventEditorScreen(
             Divider()
 
             EditorRow(icon = Icons.Outlined.Flag, alignTop = true) {
-                ImportanceSelector(state.importance) { importance -> viewModel.update { it.copy(importance = importance) } }
+                ImportanceSelector(state.importance, showClockNote = true) { importance -> viewModel.update { it.copy(importance = importance) } }
             }
             Divider()
 
@@ -363,20 +359,6 @@ fun EventEditorScreen(
             )
             null -> Unit
         }
-
-        viewModel.conflictMessage?.let { message ->
-            AlertDialog(
-                onDismissRequest = viewModel::cancelConflict,
-                title = { Text("Changed on another device") },
-                text = { Text(message) },
-                confirmButton = {
-                    TextButton(onClick = { viewModel.confirmConflict(afterSave) }) { Text("Save my edits") }
-                },
-                dismissButton = {
-                    TextButton(onClick = viewModel::cancelConflict) { Text("Cancel") }
-                },
-            )
-        }
     }
 }
 
@@ -399,7 +381,7 @@ private fun KindSelector(kind: EventKind, onSelect: (EventKind) -> Unit) {
 
 /** None, then Low, Medium and High, each marked with its color. */
 @Composable
-internal fun ImportanceSelector(importance: Importance?, label: String = "Importance", showClockNote: Boolean = true, onSelect: (Importance?) -> Unit) {
+internal fun ImportanceSelector(importance: Importance?, label: String = "Importance", showClockNote: Boolean = false, onSelect: (Importance?) -> Unit) {
     Column {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(bottom = 8.dp))
         ImportanceCarousel(importance, onSelect)

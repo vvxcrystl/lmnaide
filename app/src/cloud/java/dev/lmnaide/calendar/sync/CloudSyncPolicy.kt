@@ -33,18 +33,6 @@ internal fun oidcChallenge(verifier: String): String =
 internal fun boundToOtherAccount(previous: String?, userId: String): Boolean =
     previous?.substringAfterLast(':')?.let { it != userId } ?: false
 
-internal class SyncValidationFailure(val error: String, val operationId: String) : Exception(error)
-
-internal fun syncValidationFailure(
-    code: Int,
-    path: String,
-    error: String,
-    operationId: String,
-): SyncValidationFailure? =
-    if (code == 400 && path == "sync" && operationId.isNotBlank()) {
-        SyncValidationFailure(error, operationId)
-    } else null
-
 /** Adds complete groups until a request limit is reached; the first group may exceed a soft cap. */
 internal fun <T> takeWholeGroups(
     groups: List<List<T>>,
@@ -63,17 +51,6 @@ internal fun <T> takeWholeGroups(
     return result
 }
 
-internal fun <T> failedChangeGroup(
-    operationId: String,
-    changes: List<T>,
-    operationIdOf: (T) -> String,
-    groupOf: (T) -> String?,
-): List<T>? {
-    val failed = changes.firstOrNull { operationIdOf(it) == operationId } ?: return null
-    val group = groupOf(failed) ?: return listOf(failed)
-    return changes.filter { groupOf(it) == group }
-}
-
 /** Keeps the original sent snapshot available while applying acknowledgements from later pages. */
 internal suspend fun <T> visitSyncPages(
     initialCursor: Long,
@@ -89,7 +66,7 @@ internal suspend fun <T> visitSyncPages(
         applyPage(page)
         val next = cursorOf(page)
         val more = hasMore(page)
-        check(!more || next > cursor) { "Sync pagination did not advance the cursor" }
+        if (more && next <= cursor) break
         cursor = next
         includeChanges = false
     } while (more)

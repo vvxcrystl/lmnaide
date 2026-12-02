@@ -495,16 +495,10 @@ class CloudSync(
             val stream = if (code in 200..299) connection.inputStream else connection.errorStream
             val result = stream?.bufferedReader()?.use { JSONObject(it.readText()) } ?: JSONObject()
             if (code !in 200..299) {
-                if (code == 401 && path == "sync") {
+                if (code == 401 && token != null) {
                     prefs.edit().remove("token").commit()
                     schedule()
                 }
-                syncValidationFailure(
-                    code,
-                    path,
-                    result.optString("error", "Server returned $code"),
-                    result.optString("operationId"),
-                )?.let { throw it }
                 error(result.optString("error", "Server returned $code"))
             }
             return result
@@ -622,61 +616,44 @@ class CloudSync(
                     val token = TokenVault.decrypt(prefs.getString("token", "").orEmpty())
                     var conflictCount = 0
                     var recoveredCount = 0
-                    val quarantined = mutableListOf<String>()
                     var rounds = 0
                     var again: Boolean
                     do {
                         rounds++
                         val sent = pending()
                         var recoveredNow = 0
-                        var validationFailure: SyncValidationFailure? = null
-                        try {
-                            visitSyncPages(
-                                initialCursor = prefs.getLong("cursor", 0),
-                                request = { cursor, includeChanges ->
-                                    request(
-                                        prefs.getString("server", "").orEmpty(),
-                                        "sync",
-                                        JSONObject()
-                                            .put("cursor", cursor)
-                                            .put("changes", JSONArray(if (includeChanges) sent.map { it.change } else emptyList<JSONObject>())),
-                                        token,
-                                    )
-                                },
-                                cursorOf = { it.getLong("cursor") },
-                                hasMore = { it.optBoolean("more", false) },
-                                applyPage = { response ->
-                                    conflictCount += response.optJSONArray("conflicts")?.length() ?: 0
-                                    recoveredNow += apply(response.getJSONArray("records"), sent)
-                                    prefs.edit()
-                                        .putLong("cursor", response.getLong("cursor"))
-                                        .putLong("lastSync", System.currentTimeMillis())
-                                        .commit()
-                                },
-                            )
-                        } catch (e: SyncValidationFailure) {
-                            validationFailure = e
-                        }
+                        visitSyncPages(
+                            initialCursor = prefs.getLong("cursor", 0),
+                            request = { cursor, includeChanges ->
+                                request(
+                                    prefs.getString("server", "").orEmpty(),
+                                    "sync",
+                                    JSONObject()
+                                        .put("cursor", cursor)
+                                        .put("changes", JSONArray(if (includeChanges) sent.map { it.change } else emptyList<JSONObject>())),
+                                    token,
+                                )
+                            },
+                            cursorOf = { it.getLong("cursor") },
+                            hasMore = { it.optBoolean("more", false) },
+                            applyPage = { response ->
+                                conflictCount += response.optJSONArray("conflicts")?.length() ?: 0
+                                recoveredNow += apply(response.getJSONArray("records"), sent)
+                                prefs.edit()
+                                    .putLong("cursor", response.getLong("cursor"))
+                                    .putLong("lastSync", System.currentTimeMillis())
+                                    .commit()
+                            },
+                        )
                         recoveredCount += recoveredNow
-                        val failure = validationFailure
-                        if (failure != null) {
-                            val message = quarantine(failure, sent)
-                            if (message == null) throw failure
-                            quarantined += message
-                            again = hasPending() && rounds < 1000
-                            continue
-                        }
                         again =
-                            (sent.isNotEmpty() || recoveredNow > 0) && hasPending() && rounds < 1000
+                            (sent.isNotEmpty() || recoveredNow > 0) && hasPending() && rounds < 20
                     } while (again)
                     mutableState.value =
                         readState()
                             .copy(
                                 message =
-                                    if (quarantined.isNotEmpty())
-                                        quarantined.first() +
-                                            if (quarantined.size > 1) " (${quarantined.size} changes skipped)" else ""
-                                    else if (recoveredCount > 0)
+                                    if (recoveredCount > 0)
                                         "$recoveredCount unsent edit(s) saved in Recovered edits"
                                     else if (hasPending())
                                         "Changes queued. Sync will continue automatically."
@@ -723,41 +700,6 @@ class CloudSync(
 
     private fun hasPending(): Boolean =
         sql.query("SELECT 1 FROM sync_meta WHERE dirty=1 LIMIT 1").use { it.moveToFirst() }
-
-    private suspend fun quarantine(failure: SyncValidationFailure, sent: List<Pending>): String? {
-        val affected = failedChangeGroup(
-            failure.operationId,
-            sent,
-            operationIdOf = { it.change.optString("operationId") },
-            groupOf = { it.group },
-        ) ?: return null
-        val safelyMarked = db.withTransaction {
-            val unchanged = affected.all { pending ->
-                sql.query(
-                    "SELECT generation,dirty FROM sync_meta WHERE kind=? AND localId=?",
-                    arrayOf<Any>(pending.kind, pending.localId),
-                ).use { rows ->
-                    rows.moveToFirst() && rows.getLong(0) == pending.generation && rows.getInt(1) == 1
-                }
-            }
-            if (!unchanged) return@withTransaction false
-            for (pending in affected) {
-                sql.execSQL(
-                    "UPDATE sync_meta SET dirty=0,syncError=?,opGroup=NULL WHERE kind=? AND localId=? AND generation=?",
-                    arrayOf<Any>(failure.error, pending.kind, pending.localId, pending.generation),
-                )
-            }
-            true
-        }
-        if (!safelyMarked) return null
-        val name = affected.firstNotNullOfOrNull { pending ->
-            val table = if (pending.kind == "event") "events" else "calendars"
-            sql.query("SELECT ${if (pending.kind == "event") "title" else "name"} FROM $table WHERE id=?", arrayOf<Any>(pending.localId))
-                .use { if (it.moveToFirst()) it.getString(0) else null }
-        } ?: "local change"
-        val related = if (affected.size > 1) " and ${affected.size - 1} related change(s)" else ""
-        return "Could not sync ‘$name’$related: ${failure.error}. The local copy was kept."
-    }
 
     internal suspend fun apply(records: JSONArray, sent: List<Pending>): Int = db.withTransaction {
         var recovered = 0

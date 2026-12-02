@@ -67,10 +67,6 @@ data class EditorState(
 
     val validationMessage: String?
         get() = when {
-            title.length > SyncLimits.TITLE -> "Title must be 1,000 characters or fewer"
-            description.length > SyncLimits.DESCRIPTION -> "Notes must be 20,000 characters or fewer"
-            location.length > SyncLimits.LOCATION -> "Location must be 2,000 characters or fewer"
-            !SyncLimits.validReminders(reminders) -> "Use up to 100 reminders, each within one year"
             !SyncLimits.validDate(startDate) || !SyncLimits.validDate(endDate) ||
                 recurrenceUntil?.let { !SyncLimits.validDate(it) } == true -> "Dates must be between 1900 and 2200"
             !isTask && (if (allDay) endDate < startDate else end < start) -> "The event ends before it starts"
@@ -121,14 +117,6 @@ class EventEditorViewModel(
 
     /** Start of the occurrence that was opened, when editing one instance of a series. */
     private var occurrenceStart: LocalDateTime? = null
-
-    var conflictMessage by mutableStateOf<String?>(null)
-        private set
-
-    /** Set by a save that took a high-importance item down, since Clock keeps any alarm it was sent. */
-    var droppedHighImportance = false
-        private set
-    private var pendingSave: Pair<EventEntity, EditScope?>? = null
 
     val isDirty: Boolean get() = state != null && state != initial
 
@@ -288,7 +276,6 @@ class EventEditorViewModel(
         viewModelScope.launch {
             try {
                 val existing = series
-                val original = originalEvent
                 val edited = EventEntity(
                     id = eventId,
                     calendarId = s.calendarId,
@@ -309,49 +296,24 @@ class EventEditorViewModel(
                     importance = s.importance,
                 )
                 val latest = if (existing == null) null else repository.getEvent(eventId)
-                val merged = if (original != null && latest != null && initial != null) {
-                    mergeEventDraft(original, latest, initial!!, s, edited)
-                } else null
-                if (merged?.conflicts?.isNotEmpty() == true) {
-                    pendingSave = merged.event to scope
-                    conflictMessage = "This event changed on another device in ${merged.conflicts.joinToString()}. Saving keeps your edits to those fields."
-                    return@launch
-                }
-                persist(merged?.event ?: edited, scope, s, onSaved)
+                val merged = if (latest != null && initial != null) {
+                    mergeEventDraft(latest, initial!!, s, edited)
+                } else edited
+                persist(merged, latest, scope, s, onSaved)
             } finally {
                 isSaving = false
             }
         }
-    }
-
-    fun confirmConflict(onSaved: (EventLink) -> Unit) {
-        val pending = pendingSave ?: return
-        val s = state ?: return
-        pendingSave = null
-        conflictMessage = null
-        isSaving = true
-        viewModelScope.launch {
-            try {
-                persist(pending.first, pending.second, s, onSaved)
-            } finally {
-                isSaving = false
-            }
-        }
-    }
-
-    fun cancelConflict() {
-        pendingSave = null
-        conflictMessage = null
     }
 
     private suspend fun persist(
         event: EventEntity,
+        latest: EventEntity?,
         scope: EditScope?,
         s: EditorState,
         onSaved: (EventLink) -> Unit,
     ) {
         val existing = series
-        val latest = if (existing == null) null else repository.getEvent(eventId)
         val opened = occurrenceStart
         val original = originalEvent
         val baseline = initial
@@ -369,7 +331,6 @@ class EventEditorViewModel(
             scope == EditScope.FOLLOWING -> repository.replaceFollowing(latest, opened.toLocalDate(), occurrenceDraft)
             else -> repository.saveEvent(shiftSeries(latest, opened, s, event))
         }
-        droppedHighImportance = original?.importance == Importance.HIGH && event.importance != Importance.HIGH
         onSaved(EventLink(id, s.start.toEpochSecond(ZoneOffset.UTC)))
     }
 
