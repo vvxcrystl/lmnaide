@@ -41,25 +41,23 @@ class EventDraftMergeTest {
         val draftState = opened.copy(title = "Planning moved")
         val draft = original.copy(title = "Planning moved")
 
-        val merged = mergeEventDraft(original, latest, opened, draftState, draft)
+        val merged = mergeEventDraft(latest, opened, draftState, draft)
 
-        assertEquals("Planning moved", merged.event.title)
-        assertEquals("notes from another device", merged.event.description)
-        assertEquals(listOf(30), merged.event.reminders)
-        assertEquals(listOf(10L, 17L), merged.event.completions)
-        assertTrue(merged.event.createdProgrammatically)
-        assertTrue(merged.conflicts.isEmpty())
+        assertEquals("Planning moved", merged.title)
+        assertEquals("notes from another device", merged.description)
+        assertEquals(listOf(30), merged.reminders)
+        assertEquals(listOf(10L, 17L), merged.completions)
+        assertTrue(merged.createdProgrammatically)
     }
 
     @Test
-    fun sameFieldConflictPrefersTheDraftAndNamesTheField() {
+    fun sameFieldConflictPrefersTheDraft() {
         val latest = original.copy(title = "Remote title")
         val draftState = opened.copy(title = "My title")
         val draft = original.copy(title = "My title")
 
-        val merged = mergeEventDraft(original, latest, opened, draftState, draft)
+        val merged = mergeEventDraft(latest, opened, draftState, draft)
 
-        assertEquals("My title", merged.event.title)
-        assertEquals(listOf("title"), merged.conflicts)
+        assertEquals("My title", merged.title)
     }
 }

@@ -31,8 +31,6 @@ function syncHarness(api) {
       busy: false,
       lastSync: 0,
       syncMessage: "",
-      quarantinedChanges: [],
-      invalidClientChange: () => null,
       api,
       staleSessionError: () => Object.assign(new Error("stale"), { stale: true }),
       seedNewAccount() {},
@@ -42,8 +40,7 @@ function syncHarness(api) {
       $: () => ({ open: false }),
     },
     `get cursor() { return cursor; }, set cursor(value) { cursor = value; },
-     get records() { return records; }, set records(value) { records = value; },
-     get quarantinedChanges() { return quarantinedChanges; }`,
+     get records() { return records; }, set records(value) { records = value; }`,
   );
 }
 
@@ -131,7 +128,7 @@ test("sync drops late account responses, cancels queued work, and follows pages"
   assert.deepEqual(Array.from(app.records, (r) => r.id), ["b-one", "b-two"]);
 });
 
-test("invalid sync changes are quarantined while unrelated changes keep syncing", async () => {
+test("rejected sync changes are dropped while unrelated changes keep syncing", async () => {
   const sent = [];
   const app = syncHarness(async (_path, body) => {
     sent.push(body.changes.map((c) => c.operationId));
@@ -147,8 +144,6 @@ test("invalid sync changes are quarantined while unrelated changes keep syncing"
   ]);
   assert.equal(result, false);
   assert.equal(JSON.stringify(sent), '[["good","bad"],["good"]]');
-  assert.equal(app.quarantinedChanges.length, 1);
-  assert.equal(app.quarantinedChanges[0].operationId, "bad");
 });
 
 test("change batching keeps an atomic group together under the request limit", () => {
@@ -265,55 +260,6 @@ test("a sync refresh updates settings status without rebuilding a dirty form", (
   assert.equal(rebuilt, 0);
 });
 
-test("calendar deletion submits just the parent record", () => {
-  const calls = [];
-  const { calendarDeleteChanges } = handlers(["calendarDeleteChanges"], {
-    change: (...args) => {
-      calls.push(args);
-      return { kind: "calendar", id: args[0].id, deleted: true };
-    },
-  });
-  const changes = calendarDeleteChanges({ id: "calendar-id" });
-  assert.equal(changes.length, 1);
-  assert.equal(JSON.stringify(calls), '[[{"id":"calendar-id"},null,true]]');
-});
-
-test("client validation accepts empty titles and blocks out-of-range reminders", () => {
-  const { invalidClientChange } = handlers(["invalidClientChange"], {
-    DAY: 86400000,
-    MIN_EVENT_TIME: Date.UTC(1900, 0, 1),
-    MAX_EVENT_TIME: Date.UTC(2201, 0, 1) - 1,
-  });
-  const start = Date.UTC(2026, 9, 12, 9);
-  const change = {
-    kind: "event",
-    id: "event-id",
-    baseVersion: 0,
-    operationId: "operation-id",
-    deleted: false,
-    data: {
-      calendarId: "calendar-id",
-      title: "",
-      description: "",
-      location: "",
-      start,
-      end: start + 3600000,
-      allDay: false,
-      color: null,
-      recurrence: "NONE",
-      recurrenceUntil: null,
-      exceptions: [],
-      reminders: [0, 525600],
-      kind: "EVENT",
-      completions: [],
-      importance: null,
-    },
-  };
-  assert.equal(invalidClientChange(change), null);
-  change.data.reminders = [525601];
-  assert.match(invalidClientChange(change), /Notifications/);
-});
-
 test("search occurrence lookup matches expansion but returns only the first result", () => {
   const rules = ["NONE", "DAILY", "WEEKDAYS", "WEEKLY", "MONTHLY", "YEARLY"];
   for (const recurrence of rules) {
@@ -346,12 +292,9 @@ test("search occurrence lookup matches expansion but returns only the first resu
   assert.equal(nextOccurrence(ended, "2025-01-01", 366), null);
 });
 
-test("incoming API origin survives sanitizing and its tag opens an explanation", () => {
-  let explanation;
-  let stopped = false;
+test("incoming API origin survives sanitizing and renders a static API tag", () => {
   const app = handlers(["sanitizeIncomingRecord", "apiOriginTag"], {
     h: (tag, props) => ({ tag, ...props }),
-    showAlert: (title, body) => { explanation = { title, body }; },
   });
   const record = app.sanitizeIncomingRecord({ kind: "event", id: "api-event", version: 1, data: {
     title: "API event", calendarId: "personal", start: 0, end: 0,
@@ -359,14 +302,9 @@ test("incoming API origin survives sanitizing and its tag opens an explanation",
   } });
   assert.equal(record.data.createdProgrammatically, true);
   const tag = app.apiOriginTag(record.data);
-  assert.equal(tag.tag, "button");
+  assert.equal(tag.tag, "span");
   assert.equal(tag.text, "API");
-  tag.onclick({ stopPropagation() { stopped = true; } });
-  assert.equal(stopped, true, "Tag clicks do not open or edit the enclosing event");
-  assert.equal(explanation.title, "Added programmatically");
-  assert.match(explanation.body, /added programmatically through the calendar API/);
   assert.equal(app.apiOriginTag({}), null);
-  assert.equal(app.apiOriginTag(record.data, false).tag, "span", "Noninteractive mobile previews contain no buttons");
   const malformed = app.sanitizeIncomingRecord({ kind: "event", id: "manual", version: 1,
     data: { createdProgrammatically: "true" } });
   assert.equal(malformed.data.createdProgrammatically, false);

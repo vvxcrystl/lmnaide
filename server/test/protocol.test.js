@@ -282,3 +282,35 @@ test("history index is added idempotently and serves the history query plan", as
   assert.equal(indexes().filter((name) => name === "history_user_created").length, 1);
   app.close();
 });
+
+test("protocol-relative request targets are rejected as 400, not 500", async (t) => {
+  const { app } = await harness(t);
+  const res = await fetch(
+    `http://127.0.0.1:${app.server.address().port}//..%2f..%2fsrc.js`,
+  );
+  assert.equal(res.status, 400);
+  assert.deepEqual(await res.json(), { error: "Invalid request" });
+});
+
+test("an oversized operationId is rejected and never echoed whole", async (t) => {
+  const { api, token } = await harness(t);
+  const result = await api(
+    "sync",
+    {
+      cursor: 0,
+      changes: [
+        {
+          operationId: "op" + "x".repeat(300_000),
+          baseVersion: 0,
+          kind: "event",
+          id: "e1",
+          deleted: false,
+          data: event,
+        },
+      ],
+    },
+    token,
+  );
+  assert.equal(result.status, 400);
+  assert.ok(!("operationId" in result) || result.operationId.length <= 250);
+});

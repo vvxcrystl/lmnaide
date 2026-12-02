@@ -310,7 +310,7 @@ private fun CalendarDialog(initial: CalendarEntity, settings: Settings, onSave: 
         confirmButton = {
             TextButton(
                 onClick = { onSave(initial.copy(name = name.trim(), color = color, keywords = normalizedKeywords, defaultImportance = importance, defaultReminders = reminders, publicDetails = publicDetails)) },
-                enabled = SyncLimits.validCalendar(name.trim(), normalizedKeywords),
+                enabled = name.isNotBlank(),
             ) { Text("Save") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

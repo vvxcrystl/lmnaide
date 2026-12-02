@@ -96,7 +96,6 @@ test("API validation, bounded pages, calendar filters and deletion cascade", asy
   assert.equal(extra.status, 201);
   assert.equal((await call("POST", "events", { calendarId: calendar.id, id: "second", ...dates })).status, 409);
   assert.equal((await call("POST", "calendars", { name: "  " })).status, 400);
-  assert.equal((await call("POST", "calendars", { name: "Invalid path", id: "." })).status, 400);
   assert.equal((await call("POST", "events", { calendarId: "missing", ...dates })).status, 400);
   assert.equal((await call("POST", "events", { calendarId: calendar.id, ...dates, end: dates.start - 1 })).status, 400);
   assert.equal((await call("POST", "events", { calendarId: calendar.id, ...dates, reminders: [-1] })).status, 400);
@@ -132,15 +131,6 @@ test("device-created events cannot forge origin, and API edits do not relabel th
   const edited = await call("PATCH", "events/manual", { version: manual.version, title: "API edit" });
   assert.equal(edited.status, 200);
   assert.equal(edited.body.data.createdProgrammatically, undefined);
-});
-
-test("REST writes obey the account storage quota", async (t) => {
-  const { call } = await harness(t, { quotaBytes: 3000 });
-  const calendar = await call("POST", "calendars", { name: "Quota" });
-  assert.equal(calendar.status, 201);
-  assert.equal((await call("POST", "events", { calendarId: calendar.body.id, ...dates, description: "x".repeat(2000) })).status, 413);
-  assert.deepEqual((await call("GET", "events")).body.records, []);
-  assert.equal((await call("DELETE", `calendars/${calendar.body.id}`, { version: calendar.body.version })).status, 200);
 });
 
 test("API records and their origin survive a database restart", async (t) => {

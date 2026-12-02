@@ -106,12 +106,12 @@ curl -X PATCH "$CALENDAR_URL/api/v1/events/meeting-2026-10-22" \
 
 ### Event origin
 
-Events created with `POST /api/v1/events` receive server-owned `data.createdProgrammatically: true`. The browser and Android show a small **API** tag. Pressing the tag displays "This event was added programmatically through the calendar API."
+Events created with `POST /api/v1/events` receive server-owned `data.createdProgrammatically: true`. The browser and Android show a small **API** tag.
 
 Edits from the API or device sync preserve the tag. API updates to events originally created in the app do not add it. Supplying or clearing the field in a request cannot change an event's recorded origin.
 
 ## Errors and limits
 
-Errors return `{"error":"message"}`. Invalid fields or JSON return `400`; account storage limits return `413`. Each account has a limit of 90 calendar API requests per minute, including reads. Writes also count toward the existing sync limit of 90 requests per minute. A `429` response means the client must back off and retry later.
+Errors return `{"error":"message"}`. Invalid fields or JSON return `400`.
 
 Titles accept up to 1,000 characters, descriptions 20,000, and locations 2,000. Calendar names accept 1–200 non-blank characters, and keywords accept up to 2,000. Contact names and device contact lookup URIs remain local to the device.

@@ -65,7 +65,6 @@ object SmartEventParser {
         defaultDate: LocalDate = today,
     ): SmartEventResult {
         if (input.isBlank()) return problem("Describe an event, including a date or time.")
-        if (input.length > 500) return problem("Keep the event description under 500 characters.")
         if (regex("^(?:please\\s+)?(?:delete|cancel|remove|move|reschedule)\\b").containsMatchIn(input.trim()))
             return problem("Create new events or tasks here. Open an existing item to change it.")
         if (!task && regex("\\bby\\s+(?:\\d|noon|midnight)").containsMatchIn(input))

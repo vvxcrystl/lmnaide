@@ -130,6 +130,14 @@ function localeWeekStart() {
   } catch {}
   return 0;
 }
+const savedPrefs = (() => {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(preferenceKey) || "{}");
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+})();
 const prefs = {
   view: "MONTH",
   showTasks: true,
@@ -138,8 +146,10 @@ const prefs = {
   // Light, dark or following the system, and the named color theme.
   theme: "system",
   appTheme: "MATERIAL_YOU",
-  ...JSON.parse(localStorage.getItem(preferenceKey) || "{}"),
+  ...savedPrefs,
 };
+if (!["SCHEDULE", "DAY", "THREE_DAYS", "WEEK", "MONTH"].includes(prefs.view))
+  prefs.view = "MONTH";
 function savePrefs() {
   localStorage.setItem(preferenceKey, JSON.stringify(prefs));
 }
@@ -369,8 +379,7 @@ let token = publicToken ? null : sessionStorage.getItem("token"),
   busy = false,
   sessionGeneration = 0,
   lastSync = 0,
-  syncMessage = "",
-  quarantinedChanges = [];
+  syncMessage = "";
 
 let sharedImportToken = publicToken ? null : new URLSearchParams(location.search).get("addShared");
 // Public calendar copies stay in this tab's storage while the visitor signs in.
@@ -634,7 +643,6 @@ async function startSession(result) {
   records = [];
   cursor = 0;
   seedTried = false;
-  quarantinedChanges = [];
   lastSync = 0;
   signedIn();
   loadProfile();
@@ -746,144 +754,8 @@ $("register").onclick = () => {
 
 // Syncs run one at a time, so polling can never drop a save.
 let syncQueue = Promise.resolve();
-function invalidClientChange(c) {
-  if (
-    !c ||
-    !["calendar", "event"].includes(c.kind) ||
-    typeof c.id !== "string" ||
-    !c.id ||
-    c.id.length > 200 ||
-    !Number.isSafeInteger(c.baseVersion) ||
-    c.baseVersion < 0 ||
-    typeof c.operationId !== "string" ||
-    !c.operationId ||
-    c.operationId.length > 250 ||
-    typeof c.deleted !== "boolean"
-  )
-    return "Invalid change";
-  if (
-    c.group !== undefined &&
-    (typeof c.group !== "string" || !c.group || c.group.length > 250)
-  )
-    return "Invalid change group";
-  if (c.deleted) return null;
-  const d = c.data;
-  if (!d || typeof d !== "object" || Array.isArray(d)) return "Missing record";
-  if (c.kind === "calendar") {
-    if (typeof d.name !== "string" || !d.name.trim() || d.name.length > 200)
-      return "Calendar names must be 1 to 200 characters";
-    if (typeof d.keywords !== "string" || d.keywords.length > 2000)
-      return "Calendar keywords must be 2000 characters or fewer";
-    if (
-      !Number.isSafeInteger(d.color) ||
-      d.color < -2147483648 ||
-      d.color > 2147483647
-    )
-      return "Invalid calendar color";
-    if (typeof d.visible !== "boolean") return "Invalid calendar visibility";
-    if (d.publicDetails !== undefined && typeof d.publicDetails !== "boolean")
-      return "Invalid public details setting";
-    if (
-      d.defaultImportance != null &&
-      !["LOW", "MEDIUM", "HIGH"].includes(d.defaultImportance)
-    )
-      return "Invalid default importance";
-    if (
-      d.defaultReminders !== undefined &&
-      !(
-        Array.isArray(d.defaultReminders) &&
-        d.defaultReminders.length <= 100 &&
-        d.defaultReminders.every((m) => Number.isSafeInteger(m) && m >= 0 && m <= 525600)
-      )
-    )
-      return "Invalid default notifications";
-    return null;
-  }
-  const minDay = MIN_EVENT_TIME / DAY;
-  const maxDay = Date.UTC(2201, 0, 1) / DAY - 1;
-  const arrayOfDays = (value) =>
-    Array.isArray(value) &&
-    value.length <= 10000 &&
-    value.every(
-      (day) => Number.isSafeInteger(day) && day >= minDay && day <= maxDay,
-    );
-  if (typeof d.title !== "string" || d.title.length > 1000)
-    return "Event titles must be 1000 characters or fewer";
-  if (typeof d.description !== "string" || d.description.length > 20000)
-    return "Descriptions must be 20000 characters or fewer";
-  if (typeof d.location !== "string" || d.location.length > 2000)
-    return "Locations must be 2000 characters or fewer";
-  if (
-    typeof d.calendarId !== "string" ||
-    !d.calendarId ||
-    d.calendarId.length > 200
-  )
-    return "Invalid calendar";
-  if (
-    !Number.isSafeInteger(d.start) ||
-    !Number.isSafeInteger(d.end) ||
-    d.start < MIN_EVENT_TIME ||
-    d.start > MAX_EVENT_TIME ||
-    d.end < MIN_EVENT_TIME ||
-    d.end > MAX_EVENT_TIME ||
-    d.end < d.start ||
-    typeof d.allDay !== "boolean"
-  )
-    return "Event dates must be between 1900 and 2200";
-  if (
-    !["EVENT", "TASK"].includes(d.kind) ||
-    !["NONE", "DAILY", "WEEKDAYS", "WEEKLY", "MONTHLY", "YEARLY"].includes(
-      d.recurrence,
-    ) ||
-    (d.importance != null &&
-      !["LOW", "MEDIUM", "HIGH"].includes(d.importance))
-  )
-    return "Invalid event settings";
-  if (
-    d.color != null &&
-    (!Number.isInteger(d.color) ||
-      d.color < -2147483648 ||
-      d.color > 2147483647)
-  )
-    return "Invalid event color";
-  if (
-    d.recurrenceUntil != null &&
-    (!Number.isSafeInteger(d.recurrenceUntil) ||
-      d.recurrenceUntil < minDay ||
-      d.recurrenceUntil > maxDay)
-  )
-    return "Repeat dates must be between 1900 and 2200";
-  if (!arrayOfDays(d.exceptions) || !arrayOfDays(d.completions))
-    return "Event dates must be between 1900 and 2200";
-  if (
-    !Array.isArray(d.reminders) ||
-    d.reminders.length > 100 ||
-    !d.reminders.every(
-      (minutes) =>
-        Number.isSafeInteger(minutes) && minutes >= 0 && minutes <= 525600,
-    )
-  )
-    return "Notifications must be between 0 and 525600 minutes, with at most 100";
-  return null;
-}
 function sync(changes = []) {
   if (!token) return Promise.reject(staleSessionError());
-  const invalid = changes
-    .map((change) => ({ change, error: invalidClientChange(change) }))
-    .find((item) => item.error);
-  if (invalid) {
-    const group = invalid.change.group;
-    const dropped = changes.filter(
-      (c) => c === invalid.change || (group && c.group === group),
-    );
-    quarantinedChanges.push(...dropped);
-    quarantinedChanges = quarantinedChanges.slice(-50);
-    syncMessage = "Could not sync: " + invalid.error;
-    snackbar(invalid.error);
-    if ($("settings-page").open) renderSettings({ statusOnly: true });
-    const remaining = changes.filter((c) => !dropped.includes(c));
-    return remaining.length ? sync(remaining) : Promise.resolve(false);
-  }
   const generation = sessionGeneration;
   const task = syncQueue.then(() => {
     if (generation !== sessionGeneration) throw staleSessionError();
@@ -903,8 +775,6 @@ function changeBatches(changes) {
   const batches = [];
   let batch = [];
   for (const group of groups.values()) {
-    if (group.length > 1000)
-      throw new Error("A save group cannot contain more than 1000 changes");
     if (batch.length + group.length > 1000) {
       batches.push(batch);
       batch = [];
@@ -948,8 +818,6 @@ async function performSync(changes, generation = sessionGeneration) {
       const dropped = changes.filter(
         (c) => c === rejected || (rejected.group && c.group === rejected.group),
       );
-      quarantinedChanges.push(...dropped);
-      quarantinedChanges = quarantinedChanges.slice(-50);
       snackbar(error.message);
       const remaining = changes.filter((c) => !dropped.includes(c));
       if (remaining.length) {
@@ -1011,34 +879,24 @@ function sanitizeIncomingRecord(r) {
   )
     return null;
   const d = r.data && typeof r.data === "object" ? r.data : null;
-  const text = (v, max) => (typeof v === "string" ? v : "").slice(0, max);
-  const ms = (v) =>
-    Number.isSafeInteger(v)
-      ? Math.min(Date.UTC(2201, 0, 1) - 1, Math.max(Date.UTC(1900, 0, 1), v))
-      : Date.UTC(1900, 0, 1);
-  const day = (v) =>
-    Number.isSafeInteger(v)
-      ? Math.min(
-          Date.UTC(2201, 0, 1) / 86400000 - 1,
-          Math.max(Date.UTC(1900, 0, 1) / 86400000, v),
-        )
-      : null;
+  const text = (v) => (typeof v === "string" ? v : "");
+  const ms = (v) => (Number.isSafeInteger(v) ? v : 0);
+  const day = (v) => (Number.isSafeInteger(v) ? v : null);
   const listDay = (v) =>
     Array.isArray(v) ? v.map(day).filter((x) => x != null) : [];
   const listMinutes = (v) =>
     Array.isArray(v)
-      ? v.filter((m) => Number.isSafeInteger(m) && m >= 0 && m <= 525600)
+      ? v.filter((m) => Number.isSafeInteger(m) && m >= 0)
       : [];
-  const color = (v) =>
-    Number.isInteger(v) && v >= -2147483648 && v <= 2147483647 ? v : null;
+  const color = (v) => (Number.isInteger(v) ? v : null);
   const oneOf = (v, list) => (list.includes(v) ? v : list[0]);
   let data = null;
   if (r.deleted !== true && d) {
     data =
       r.kind === "calendar"
         ? {
-            name: text(d.name, 200),
-            keywords: text(d.keywords, 2000),
+            name: text(d.name),
+            keywords: text(d.keywords),
             color: color(d.color) ?? -16777216,
             visible: d.visible === true,
             publicDetails: d.publicDetails === true,
@@ -1051,10 +909,10 @@ function sanitizeIncomingRecord(r) {
               : {}),
           }
         : {
-            title: text(d.title, 1000),
-            description: text(d.description, 20000),
-            location: text(d.location, 2000),
-            calendarId: text(d.calendarId, 200),
+            title: text(d.title),
+            description: text(d.description),
+            location: text(d.location),
+            calendarId: text(d.calendarId),
             start: ms(d.start),
             end: Math.max(ms(d.end), ms(d.start)),
             allDay: d.allDay === true,
@@ -1394,20 +1252,13 @@ const importanceDot = (importance) =>
     style: { background: IMPORTANCE[importance].color },
   });
 
-function apiOriginTag(event, interactive = true) {
+function apiOriginTag(event) {
   if (!event.createdProgrammatically) return null;
-  return h(interactive ? "button" : "span", {
-    type: interactive ? "button" : null,
+  return h("span", {
     class: "api-origin-tag",
     text: "API",
-    title: "Added programmatically",
+    title: "Added programmatically via the calendar API",
     "aria-label": "Added programmatically via the calendar API",
-    onclick: interactive ? (e) => {
-      e.stopPropagation();
-      showAlert("Added programmatically",
-        "This event was added programmatically through the calendar API.",
-        (finish) => textButton("Got it", () => finish()));
-    } : null,
   });
 }
 
@@ -1480,7 +1331,7 @@ function eventBar(o, fontSize, onclick) {
     importanceDot(o.event.importance),
     o.isTask && icon(o.completed ? I.checkCircle : I.circle),
     h("span", { class: "bar-title", text: o.event.title || "(No title)" }),
-    apiOriginTag(o.event, !!onclick),
+    apiOriginTag(o.event),
   );
   return paint(bar, o);
 }
@@ -3192,10 +3043,7 @@ function showShare(o, share) {
   const request = (action) => ({ ...(isPublic ? {} : { eventId: o.record.id }), action });
   const label = isPublic ? "Public calendar link" : "Event link";
   const url = share.active
-    ? share.url ||
-      ((isPublic ? /^\/public\/[a-f0-9]{64}$/ : /^\/s\/[a-f0-9]{64}$/).test(share.path || "")
-        ? new URL(share.path, location.origin).href
-        : "")
+    ? share.url || (share.path ? new URL(share.path, location.origin).href : "")
     : "";
   const input = h("input", {
     value: url,
@@ -3354,13 +3202,6 @@ const edValid = (s = ed.state) => {
     storedStart <= MAX_EVENT_TIME &&
     storedEnd >= MIN_EVENT_TIME &&
     storedEnd <= MAX_EVENT_TIME &&
-    s.title.length <= 1000 &&
-    s.description.length <= 20000 &&
-    s.location.length <= 2000 &&
-    s.reminders.length <= 100 &&
-    s.reminders.every(
-      (m) => Number.isSafeInteger(m) && m >= 0 && m <= 525600,
-    ) &&
     (s.kind === "TASK" || end >= start)
   );
 };
@@ -3493,7 +3334,11 @@ function updateEditor(fn) {
   renderEditor();
 }
 async function editorSaveAttempt(editor, create) {
-  if (!editor.pendingSave) editor.pendingSave = await create();
+  const snapshot = JSON.stringify(editor.state);
+  if (!editor.pendingSave || editor.pendingSaveSnapshot !== snapshot) {
+    editor.pendingSave = await create();
+    editor.pendingSaveSnapshot = snapshot;
+  }
   return editor.pendingSave;
 }
 /** Moving the start keeps the event's length, like most calendars do. */
@@ -3520,10 +3365,6 @@ function setStart(date, minute) {
   });
 }
 async function closeEditor() {
-  if (ed.pendingSave) {
-    snackbar("Retry the save before closing this event.");
-    return;
-  }
   if (
     JSON.stringify(ed.state) === ed.initial ||
     (await confirmAlert(
@@ -3531,8 +3372,10 @@ async function closeEditor() {
       "Your changes to this event won't be saved.",
       "Discard",
     ))
-  )
+  ) {
+    ed.pendingSave = null;
     $("editor").close();
+  }
 }
 $("editor").oncancel = (e) => {
   e.preventDefault();
@@ -3878,7 +3721,7 @@ function renderEditor() {
     ),
   );
   const body = dialog.querySelector(".page-body");
-  body.inert = locked;
+  body.inert = !!ed.saving;
   body.scrollTop = scrollTop;
 }
 function importanceChips(value, onSelect) {
@@ -4244,16 +4087,12 @@ async function deleteCalendar(c) {
   )
     return;
   if (generation !== sessionGeneration) return;
-  await save(calendarDeleteChanges(c));
-}
-function calendarDeleteChanges(calendar) {
-  return [change(calendar, null, true)];
+  await save([change(c, null, true)]);
 }
 
 /* Search page, as in ui/search/SearchScreen.kt */
 let query = "",
   searchTimer = null;
-const SEARCH_RESULT_LIMIT = 100;
 function openSearch() {
   const dialog = $("search-page");
   const input = h("input", {
@@ -4310,7 +4149,7 @@ function renderResults() {
     ...found.filter((o) => o.lastDate >= now).sort((a, b) => a.start - b.start),
     ...found.filter((o) => o.lastDate < now).sort((a, b) => b.start - a.start),
   ];
-  const results = ordered.slice(0, SEARCH_RESULT_LIMIT);
+  const results = ordered;
   $("results").replaceChildren(
     results.length
       ? h(
@@ -4323,11 +4162,6 @@ function renderResults() {
               o.event.location,
             ),
           ),
-          ordered.length > SEARCH_RESULT_LIMIT &&
-            h("p", {
-              class: "body-small variant",
-              text: `Showing the first ${SEARCH_RESULT_LIMIT} results`,
-            }),
         )
       : h("p", {
           class: "empty body-medium",
@@ -4713,7 +4547,6 @@ function signOutLocal() {
   token = null;
   records = [];
   cursor = 0;
-  quarantinedChanges = [];
   lastSync = 0;
   sessionStorage.clear();
   sessionStorage.setItem("signedOut", "1");
@@ -4942,7 +4775,7 @@ function openQuickAdd({ date } = {}) {
   const input = h("textarea", {
     class: "quick-input",
     rows: 1,
-    maxlength: 500,
+    maxlength: 1000,
     "aria-label": "What, and when?",
   });
   const preview = h("div", { class: "quick-preview" });
@@ -4978,21 +4811,11 @@ function openQuickAdd({ date } = {}) {
       importanceChoice === undefined
         ? calendar.data.defaultImportance
         : importanceChoice;
-    const dateValid =
-      result.ok &&
-      toStored(result.draft.start, result.draft.allDay) >=
-        MIN_EVENT_TIME &&
-      toStored(result.draft.start, result.draft.allDay) <
-        MAX_EVENT_TIME + 1 &&
-      toStored(result.draft.end, result.draft.allDay) >=
-        MIN_EVENT_TIME &&
-      toStored(result.draft.end, result.draft.allDay) <
-        MAX_EVENT_TIME + 1;
     const reason =
       calendarChoice == null && match && match.calendar.id === calendar.id
         ? match.reason
         : null;
-    return { text, isTask, result, dateValid, calendar, importance, reason };
+    return { text, isTask, result, calendar, importance, reason };
   };
   const row = (path, content, { emphasized = false, muted = false } = {}) => {
     const svg = icon(path);
@@ -5058,12 +4881,6 @@ function openQuickAdd({ date } = {}) {
     else if (!st.result.ok)
       preview.replaceChildren(
         row(I.info, h("span", { text: st.result.message }), { muted: true }),
-      );
-    else if (!st.dateValid)
-      preview.replaceChildren(
-        row(I.info, h("span", { text: "Dates must be between 1900 and 2200" }), {
-          muted: true,
-        }),
       );
     else {
       const d = st.result.draft;
@@ -5162,7 +4979,7 @@ function openQuickAdd({ date } = {}) {
         ].filter(Boolean),
       );
     }
-    saveButton.disabled = !st.result.ok || !st.dateValid || saving;
+    saveButton.disabled = !st.result.ok || saving;
     // The box grows with the text, up to four lines.
     input.style.height = "auto";
     input.style.height = Math.min(input.scrollHeight, 4 * 32) + "px";
@@ -5170,7 +4987,7 @@ function openQuickAdd({ date } = {}) {
   const submit = async () => {
     const generation = sessionGeneration;
     const st = state();
-    if (!st.result.ok || !st.dateValid || saving) return;
+    if (!st.result.ok || saving) return;
     const d = st.result.draft;
     saving = true;
     draw();

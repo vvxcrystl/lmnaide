@@ -216,7 +216,7 @@ fun QuickAddSheet(
 
             BasicTextField(
                 value = input,
-                onValueChange = { input = it.take(500) },
+                onValueChange = { input = it.take(SyncLimits.TITLE) },
                 textStyle = MaterialTheme.typography.headlineSmall.copy(color = MaterialTheme.colorScheme.onSurface),
                 cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                 maxLines = 4,

@@ -3,8 +3,6 @@ package dev.lmnaide.calendar.sync
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -40,16 +38,6 @@ class CloudSyncPolicyTest {
     }
 
     @Test
-    fun validation400IsAssociatedWithItsOperationAndOtherFailuresStayGeneric() {
-        val failure = syncValidationFailure(400, "sync", "title is too long", "device:id:2")
-        assertNotNull(failure)
-        assertEquals("title is too long", failure?.error)
-        assertEquals("device:id:2", failure?.operationId)
-        assertNull(syncValidationFailure(400, "login", "bad request", "device:id:2"))
-        assertNull(syncValidationFailure(400, "sync", "bad request", ""))
-    }
-
-    @Test
     fun requestBatchNeverSplitsAnOperationGroup() {
         val selected = takeWholeGroups(
             groups = listOf(listOf("a", "b"), listOf("c", "d")),
@@ -59,26 +47,6 @@ class CloudSyncPolicyTest {
         )
 
         assertEquals(listOf("a", "b"), selected)
-    }
-
-    @Test
-    fun invalidChangeQuarantinesItsWholeLocalOperationGroup() {
-        data class Change(val operationId: String, val group: String?)
-        val changes = listOf(
-            Change("device:series:4", "split-edit"),
-            Change("device:tail:2", "split-edit"),
-            Change("device:other:1", null),
-        )
-
-        val affected = failedChangeGroup(
-            operationId = "device:tail:2",
-            changes = changes,
-            operationIdOf = { it.operationId },
-            groupOf = { it.group },
-        )
-
-        assertEquals(changes.take(2), affected)
-        assertNull(failedChangeGroup("missing", changes, { it.operationId }, { it.group }))
     }
 
     @Test

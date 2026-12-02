@@ -30,7 +30,6 @@ async function signedInToInstance() {
     const response = await fetch("/api/v1/profile", {
       headers: { Authorization: "Bearer " + sessionToken },
       cache: "no-store",
-      signal: AbortSignal.timeout(1500),
     });
     return response.ok && sessionStorage.getItem("token") === sessionToken;
   } catch {

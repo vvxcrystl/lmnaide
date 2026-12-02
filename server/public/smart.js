@@ -79,8 +79,6 @@ export function parse(
 ) {
   if (!input.trim())
     return problem("Describe an event, including a date or time.");
-  if (input.length > 500)
-    return problem("Keep the event description under 500 characters.");
   if (
     regex("^(?:please\\s+)?(?:delete|cancel|remove|move|reschedule)\\b").test(
       input.trim(),
