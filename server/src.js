@@ -864,7 +864,7 @@ export function createApp({
             fail(409, "An account already exists. Sign in instead.");
           }
           const username = b.username === undefined ? null : validateUsername(b.username);
-          const salt = randomBytes(16).toString("hex");
+          const salt = randomBytes(32).toString("hex");
           const key = await scrypt(b.password, salt, 64);
           user = {
             id: randomUUID(),
@@ -890,9 +890,9 @@ export function createApp({
         } else {
           // Accounts created through OIDC store "!" instead of a hash. They
           // take the dummy-hash path and can never match.
-          const usable = /^[0-9a-f]{32}:[0-9a-f]{128}$/.test(user?.password ?? "");
+          const usable = /^[0-9a-f]{32}(?:[0-9a-f]{32})?:[0-9a-f]{128}$/.test(user?.password ?? "");
           const [salt, stored] = (
-            usable ? user.password : `${"0".repeat(32)}:${"0".repeat(128)}`
+            usable ? user.password : `${"0".repeat(64)}:${"0".repeat(128)}`
           ).split(":");
           const key = await scrypt(b.password, salt, 64);
           if (!timingSafeEqual(key, Buffer.from(stored, "hex")) || !usable) {

@@ -6,11 +6,16 @@ const b64url = (buffer) => Buffer.from(buffer).toString("base64url");
 export const randomToken = () => b64url(randomBytes(32));
 export const s256 = (verifier) => b64url(createHash("sha256").update(verifier).digest());
 
-// Ed25519 is what CrystlCloud Accounts signs with. RS256 and ES256 cover other issuers.
+// Post-quantum ML-DSA (FIPS 204) plus Ed25519 (CrystlCloud Accounts), RS256 and ES256.
 const ALGORITHMS = {
-  EdDSA: (data, key, sig) => verify(null, data, key, sig),
-  RS256: (data, key, sig) => verify("sha256", data, key, sig),
-  ES256: (data, key, sig) => verify("sha256", data, { key, dsaEncoding: "ieee-p1363" }, sig),
+  "ML-DSA-44": (data, key, sig) => key.asymmetricKeyType === "ml-dsa-44" && verify(null, data, key, sig),
+  "ML-DSA-65": (data, key, sig) => key.asymmetricKeyType === "ml-dsa-65" && verify(null, data, key, sig),
+  "ML-DSA-87": (data, key, sig) => key.asymmetricKeyType === "ml-dsa-87" && verify(null, data, key, sig),
+  EdDSA: (data, key, sig) =>
+    (key.asymmetricKeyType === "ed25519" || key.asymmetricKeyType === "ed448") && verify(null, data, key, sig),
+  RS256: (data, key, sig) => key.asymmetricKeyType === "rsa" && verify("sha256", data, key, sig),
+  ES256: (data, key, sig) =>
+    key.asymmetricKeyType === "ec" && verify("sha256", data, { key, dsaEncoding: "ieee-p1363" }, sig),
 };
 
 export const CRYSTLCLOUD_ISSUER = "https://accounts.crystlcloud.org/api/auth";
