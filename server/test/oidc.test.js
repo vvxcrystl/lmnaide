@@ -7,10 +7,10 @@ import { CRYSTLCLOUD_ISSUER, oidcConfig } from "../oidc.js";
 
 const b64 = (value) => Buffer.from(value).toString("base64url");
 
-// A minimal issuer that signs ID tokens with Ed25519, like CrystlCloud Accounts.
+// A minimal issuer that signs ID tokens with Ed25519 by default, or any configured algorithm.
 // `next` is the identity the next /authorize hands out, plus optional tampering.
-async function fakeIssuer(t) {
-  const { publicKey, privateKey } = generateKeyPairSync("ed25519");
+async function fakeIssuer(t, { keyType = "ed25519", alg = "EdDSA" } = {}) {
+  const { publicKey, privateKey } = generateKeyPairSync(keyType);
   const codes = new Map();
   const access = new Map();
   const refreshTokens = new Map();
@@ -32,7 +32,7 @@ async function fakeIssuer(t) {
         scopes_supported: ["openid", "profile", "email", "offline_access"],
       });
     if (url.pathname === "/jwks")
-      return json({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1", alg: "EdDSA" }] });
+      return json({ keys: [{ ...publicKey.export({ format: "jwk" }), kid: "k1", alg }] });
     if (url.pathname === "/authorize") {
       const code = b64(randomBytes(16));
       codes.set(code, { ...issuer.next, params: url.searchParams });
@@ -75,8 +75,8 @@ async function fakeIssuer(t) {
         exp: Math.floor(Date.now() / 1000) + 300,
         ...grant.claims,
       };
-      const input = b64(JSON.stringify({ alg: "EdDSA", kid: "k1" })) + "." + b64(JSON.stringify(claims));
-      const signature = sign(null, Buffer.from(input), grant.badSignature ? generateKeyPairSync("ed25519").privateKey : privateKey);
+      const input = b64(JSON.stringify({ alg: grant.headerAlg ?? alg, kid: "k1" })) + "." + b64(JSON.stringify(claims));
+      const signature = sign(null, Buffer.from(input), grant.badSignature ? generateKeyPairSync(keyType).privateKey : privateKey);
       const accessToken = b64(randomBytes(16));
       issuer.accounts[grant.sub] = { sub: grant.sub, email: grant.email, name: grant.name, picture: grant.picture };
       access.set(accessToken, grant.sub);
@@ -100,8 +100,8 @@ async function fakeIssuer(t) {
   return issuer;
 }
 
-async function harness(t, options = {}) {
-  const issuer = await fakeIssuer(t);
+async function harness(t, { issuerOptions, ...options } = {}) {
+  const issuer = await fakeIssuer(t, issuerOptions);
   const app = createApp({
     dbPath: ":memory:",
     publicUrl: "http://127.0.0.1",
@@ -325,4 +325,27 @@ test("CrystlCloud is the default, and a server without its client stops with ins
   assert.equal(config.issuer, CRYSTLCLOUD_ISSUER);
   assert.equal(config.name, "CrystlCloud");
   assert.equal(config.accountUrl, "https://accounts.crystlcloud.org/");
+});
+
+test("OIDC verifies post-quantum ML-DSA ID tokens and rejects tampered or mismatched ones", async (t) => {
+  for (const [keyType, alg] of [
+    ["ml-dsa-44", "ML-DSA-44"],
+    ["ml-dsa-65", "ML-DSA-65"],
+    ["ml-dsa-87", "ML-DSA-87"],
+  ]) {
+    const { issuer, signIn } = await harness(t, { issuerOptions: { keyType, alg } });
+    issuer.next = { sub: `sub-${alg}`, email: `${keyType}@example.com`, name: alg };
+    const signedIn = await signIn();
+    assert.equal(signedIn.status, 200, `${alg} sign-in should succeed`);
+    assert.equal(signedIn.email, `${keyType}@example.com`);
+
+    issuer.next = { sub: `sub-${alg}-bad`, email: "bad@example.com", badSignature: true };
+    const badSig = await signIn();
+    assert.equal(badSig.status, 401, `${alg} tampered signature must fail`);
+
+    const wrongAlg = alg === "ML-DSA-65" ? "ML-DSA-44" : "ML-DSA-65";
+    issuer.next = { sub: `sub-${alg}-mismatch`, email: "mismatch@example.com", headerAlg: wrongAlg };
+    const mismatch = await signIn();
+    assert.equal(mismatch.status, 401, `${alg} key with ${wrongAlg} header must fail`);
+  }
 });

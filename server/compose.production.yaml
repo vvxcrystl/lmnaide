@@ -27,7 +27,7 @@ services:
       timeout: 5s
       retries: 3
   https:
-    image: caddy:2-alpine
+    image: caddy:2.11-alpine
     ports: ["80:80", "443:443", "443:443/udp"]
     environment:
       CALENDAR_DOMAIN: "${CALENDAR_DOMAIN:?Set CALENDAR_DOMAIN to your hostname}"
