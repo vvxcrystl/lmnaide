@@ -56,9 +56,18 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
      */
     @Volatile private var sentAt = 0L
 
-    /** MainActivity calls this from onResume: Clock has closed and the next alarm can go. */
+    /** Whether lmnaide's own screen sent the last alarm, so its resume means Clock has closed. */
+    @Volatile private var sentInFront = false
+
+    /** Set by MainActivity. While lmnaide is in front, [addDue] sends alarms and the background waits. */
+    @Volatile var inFront = false
+
+    /**
+     * MainActivity calls this from onResume. After a send from lmnaide's screen, Clock has closed
+     * and the next alarm can go. A background send still gets its full [CLOCK_GAP_MS].
+     */
     fun clockClosed() {
-        sentAt = 0L
+        if (sentInFront) sentAt = 0L
     }
 
     private fun clockOpen() = sentAt != 0L && SystemClock.elapsedRealtime() - sentAt < CLOCK_GAP_MS
@@ -104,6 +113,7 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
                 return@withContext ClockBatch(0, due.size, unavailable = true)
             }
             sentAt = SystemClock.elapsedRealtime()
+            sentInFront = true
             // This records a request, not a confirmation: ACTION_SET_ALARM has no success result.
             remember(REQUESTED, fingerprint(alarm, zone))
             ClockBatch(1, waiting)
@@ -116,11 +126,12 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
      * while Clock opens.
      */
     suspend fun addDueInBackground(context: Context): ClockBatch = mutex.withLock {
-        if (!canAddInBackground(context)) return@withLock ClockBatch(0, 0, unavailable = true)
         val zone = ZoneId.systemDefault()
         val due = pending(zone = zone)
         val alarm = due.firstOrNull() ?: return@withLock ClockBatch(0, 0)
-        if (clockOpen()) return@withLock ClockBatch(0, due.size)
+        if (!canAddInBackground(context)) return@withLock ClockBatch(0, due.size, unavailable = true)
+        // Opening Clock over lmnaide would interrupt whatever the user is doing in it.
+        if (inFront || clockOpen()) return@withLock ClockBatch(0, due.size)
         val app = context.applicationContext
         val windows = app.getSystemService(WindowManager::class.java)
         withContext(Dispatchers.Main.immediate) {
@@ -138,8 +149,9 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
             try {
                 // The window server has to show the overlay before it counts for the launch.
                 delay(OVERLAY_SETTLE_MS)
-                app.startActivity(intent(alarm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                context.startActivity(intent(alarm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 sentAt = SystemClock.elapsedRealtime()
+                sentInFront = false
                 // This records a request, not a confirmation: ACTION_SET_ALARM has no success result.
                 remember(REQUESTED, fingerprint(alarm, zone))
                 // Clock checks the launch as it starts, so keep the overlay up a moment longer.
@@ -150,7 +162,7 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
             } catch (_: SecurityException) {
                 ClockBatch(0, due.size, unavailable = true)
             } finally {
-                windows.removeView(overlay)
+                runCatching { windows.removeView(overlay) }
             }
         }
     }

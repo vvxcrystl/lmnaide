@@ -105,14 +105,19 @@ class ReminderScheduler(
         val now = System.currentTimeMillis()
         // With "Display over other apps" allowed, due alarms go to Clock with no tap needed.
         val clock = clockAlarms.addDueInBackground(context)
-        reconcileClockSetupNotifications(now)
+        val automatic = clockAlarms.canAddInBackground(context)
+        reconcileClockSetupNotifications(now, asking = !automatic || clock.unavailable)
         if (!prefs.contains(KEY_LAST_RUN)) prefs.edit { putLong(KEY_LAST_RUN, now) }
         // Look ahead a few weeks; if nothing is due, wake up later to look again.
         var next = triggersBetween(now, now + LOOKAHEAD).minOfOrNull { it.at } ?: (now + LOOKAHEAD)
         // Clock takes one alarm at a time, so come back for the next once it has closed.
-        if (clock.waiting > 0) next = minOf(next, now + ClockAlarmController.CLOCK_GAP_MS + 1_000)
-        // Alarms waiting for a tap go out on their own if "Display over other apps" is allowed later.
-        else if (clock.unavailable && clockAlarms.pending().isNotEmpty()) next = minOf(next, now + CLOCK_RECHECK)
+        if (clock.waiting > 0) {
+            // While lmnaide is in front, its own screen sends them instead.
+            next = if (automatic && !clock.unavailable && !clockAlarms.inFront) minOf(next, now + ClockAlarmController.CLOCK_GAP_MS + 1_000)
+            // Alarms waiting for a tap go out on their own if "Display over other apps" is allowed later.
+            else if (!automatic) minOf(next, now + CLOCK_RECHECK)
+            else next
+        }
         val pending = alarmIntent()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()) {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
@@ -170,7 +175,7 @@ class ReminderScheduler(
      * Keeps one "Add alarms to Clock" notification listing the alarms Clock can take now. It opens
      * the app, which sends them: Android doesn't allow Clock launches from a receiver.
      */
-    private suspend fun reconcileClockSetupNotifications(now: Long) {
+    private suspend fun reconcileClockSetupNotifications(now: Long, asking: Boolean) {
         val zone = ZoneId.systemDefault()
         // Earlier versions posted one notification per alarm.
         prefs.getStringSet(KEY_CLOCK_NOTIFICATIONS, null)?.let { old ->
@@ -178,8 +183,9 @@ class ReminderScheduler(
             prefs.edit { remove(KEY_CLOCK_NOTIFICATIONS) }
         }
         val pending = clockAlarms.pending(Instant.ofEpochMilli(now), zone)
-        // Sending in the background takes a few seconds per alarm. No need to ask meanwhile.
-        if (pending.isEmpty() || clockAlarms.canAddInBackground(context)) {
+        // Sending in the background takes a few seconds per alarm. No need to ask meanwhile, unless
+        // Clock couldn't be opened.
+        if (pending.isEmpty() || !asking) {
             notifications.cancel(CLOCK_SETUP_TAG, CLOCK_SETUP_ID)
             return
         }

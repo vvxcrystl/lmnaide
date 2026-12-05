@@ -26,7 +26,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
@@ -64,9 +66,16 @@ class ClockAlarmDeviceTest {
             InstrumentationRegistry.getInstrumentation().uiAutomation
                 .grantRuntimePermission(context.packageName, "android.permission.POST_NOTIFICATIONS")
         }
-        // The installed app reschedules after an update and shares the "Add alarms to Clock"
-        // notification. Let that run finish so it can't cancel one a test posts.
-        context.container.reminders.reschedule()
+        // These tests cover the foreground and notification paths. With "Display over other apps"
+        // allowed, the scheduler would send alarms in the background instead.
+        InstrumentationRegistry.getInstrumentation().uiAutomation
+            .executeShellCommand("appops set ${context.packageName} SYSTEM_ALERT_WINDOW deny").close()
+        // The app reschedules once its events load at startup, with its own empty database, and
+        // shares the "Add alarms to Clock" notification. That first run writes last_run, so wait
+        // for it, then queue behind it, so it can't cancel a notification a test posts.
+        val app = InstrumentationRegistry.getInstrumentation().targetContext
+        withTimeoutOrNull(10_000) { while (!app.getSharedPreferences("reminders", 0).contains("last_run")) delay(50) }
+        app.container.reminders.reschedule()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         repo = CalendarRepository({ db }, scope)
         repo.ensureDefaults()
@@ -202,18 +211,8 @@ class ClockAlarmDeviceTest {
         repo.saveEvent(event.copy(reminders = listOf(60)))
         val scheduler = ReminderScheduler(context, repo, SettingsRepository(context), controller)
         val manager = context.getSystemService(NotificationManager::class.java)
-        // The installed app's own reschedule after the test install can arrive late and cancel the
-        // shared notification, so post again if it vanished.
-        var found = emptyList<android.service.notification.StatusBarNotification>()
-        repeat(3) {
-            if (found.isEmpty()) {
-                // Otherwise it would count as dismissed and stay away.
-                context.getSharedPreferences("clock_alarms", 0).edit().remove("prompted").commit()
-                scheduler.reschedule()
-                found = posted(manager, shown = true) { it.tag == "clock_setup" }
-            }
-        }
-        val posted = found.single()
+        scheduler.reschedule()
+        val posted = posted(manager, shown = true) { it.tag == "clock_setup" }.single()
         assertEquals("Add 2 alarms to Clock", posted.notification.extras.getString(Notification.EXTRA_TITLE))
         scheduler.reschedule()
         assertEquals(posted.postTime, posted(manager, shown = true) { it.tag == "clock_setup" }.single().postTime)

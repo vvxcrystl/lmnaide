@@ -26,7 +26,9 @@ import dev.lmnaide.calendar.ui.theme.Snowfall
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
-import dev.lmnaide.calendar.ui.event.sendClockAlarms
+import androidx.lifecycle.Lifecycle
+import dev.lmnaide.calendar.reminders.ClockAlarmController
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -69,11 +71,15 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         container.cloud.setForeground(true)
+        container.clockAlarms.inFront = true
         addClockAlarms()
     }
 
     override fun onPause() {
         container.cloud.setForeground(false)
+        container.clockAlarms.inFront = false
+        // Alarms the app left unsent can go out in the background now.
+        container.appScope.launch(Dispatchers.IO) { container.reminders.reschedule() }
         super.onPause()
     }
 
@@ -121,7 +127,14 @@ class MainActivity : ComponentActivity() {
         if (clockRequest?.isActive == true) return
         clockRequest = lifecycleScope.launch {
             // Clock shows its own confirmation for each alarm, so opening the app adds no message.
-            sendClockAlarms(this@MainActivity)
+            var batch = container.clockAlarms.addDue(this@MainActivity)
+            // A background send may have just gone out. Try again once Clock has had its gap.
+            while (batch.sent == 0 && batch.waiting > 0 && !batch.unavailable &&
+                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+            ) {
+                delay(ClockAlarmController.CLOCK_GAP_MS)
+                batch = container.clockAlarms.addDue(this@MainActivity)
+            }
             // Picks up notification access granted in Settings and clears the Clock notification.
             container.appScope.launch(Dispatchers.IO) { container.reminders.reschedule() }
         }
