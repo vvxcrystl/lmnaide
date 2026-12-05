@@ -4,6 +4,13 @@ import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.graphics.PixelFormat
+import android.net.Uri
+import android.os.SystemClock
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
 import android.provider.AlarmClock
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
@@ -15,6 +22,7 @@ import dev.lmnaide.calendar.domain.Occurrence
 import dev.lmnaide.calendar.domain.RecurrenceExpander
 import dev.lmnaide.calendar.ui.common.Fmt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -31,10 +39,11 @@ import java.time.format.DateTimeFormatter
 data class ClockBatch(val sent: Int, val waiting: Int, val unavailable: Boolean = false)
 
 /**
- * Hands Clock every high-importance alarm due within the next 24 hours. Android only lets lmnaide
- * open Clock while it's in front, so this runs when the app opens, after a save, and from the
- * "Add alarms to Clock" notification. Clock keeps only one of several requests sent at once, so
- * each call sends one alarm; when Clock closes, lmnaide resumes and sends the next.
+ * Hands Clock every high-importance alarm due within the next 24 hours. Android lets lmnaide open
+ * Clock while it's in front: when the app opens, after a save, and from the "Add alarms to Clock"
+ * notification. With "Display over other apps" allowed, [addDueInBackground] also sends them with
+ * no lmnaide screen open. Clock keeps only one of several requests sent at once, so each call sends
+ * one alarm, and the next waits until Clock closes or [CLOCK_GAP_MS] passes.
  * Clock owns the alarms afterwards.
  */
 class ClockAlarmController(context: Context, private val repository: CalendarRepository) {
@@ -42,15 +51,20 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
     private val mutex = Mutex()
 
     /**
-     * Set once an alarm goes to Clock and cleared by [clockClosed]. Another request sent before
-     * Clock closes would be dropped, so none goes out meanwhile.
+     * Elapsed time when the last alarm went to Clock, cleared by [clockClosed]. Another request
+     * sent before Clock closes would be dropped, so none goes out meanwhile.
      */
-    @Volatile private var awaitingClock = false
+    @Volatile private var sentAt = 0L
 
     /** MainActivity calls this from onResume: Clock has closed and the next alarm can go. */
     fun clockClosed() {
-        awaitingClock = false
+        sentAt = 0L
     }
+
+    private fun clockOpen() = sentAt != 0L && SystemClock.elapsedRealtime() - sentAt < CLOCK_GAP_MS
+
+    /** Android lets an app open Clock from the background only with "Display over other apps". */
+    fun canAddInBackground(context: Context): Boolean = Settings.canDrawOverlays(context)
 
     /** Alarms Clock can take now that haven't been sent yet. */
     suspend fun pending(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): List<ClockAlarm> {
@@ -73,7 +87,7 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
         val zone = ZoneId.systemDefault()
         val due = pending(zone = zone)
         val alarm = due.firstOrNull() ?: return@withLock ClockBatch(0, 0)
-        if (awaitingClock) return@withLock ClockBatch(0, due.size)
+        if (clockOpen()) return@withLock ClockBatch(0, due.size)
         val waiting = due.size - 1
         withContext(Dispatchers.Main.immediate) {
             // Reading Room may suspend while the user leaves. A blocked background start can fail
@@ -89,10 +103,55 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
             } catch (_: SecurityException) {
                 return@withContext ClockBatch(0, due.size, unavailable = true)
             }
-            awaitingClock = true
+            sentAt = SystemClock.elapsedRealtime()
             // This records a request, not a confirmation: ACTION_SET_ALARM has no success result.
             remember(REQUESTED, fingerprint(alarm, zone))
             ClockBatch(1, waiting)
+        }
+    }
+
+    /**
+     * Sends the next due alarm while no lmnaide screen is open. Since Android 15 a background start
+     * needs a visible overlay window as well as the permission, so a transparent 1 px overlay shows
+     * while Clock opens.
+     */
+    suspend fun addDueInBackground(context: Context): ClockBatch = mutex.withLock {
+        if (!canAddInBackground(context)) return@withLock ClockBatch(0, 0, unavailable = true)
+        val zone = ZoneId.systemDefault()
+        val due = pending(zone = zone)
+        val alarm = due.firstOrNull() ?: return@withLock ClockBatch(0, 0)
+        if (clockOpen()) return@withLock ClockBatch(0, due.size)
+        val app = context.applicationContext
+        val windows = app.getSystemService(WindowManager::class.java)
+        withContext(Dispatchers.Main.immediate) {
+            val overlay = View(app)
+            try {
+                windows.addView(overlay, WindowManager.LayoutParams(
+                    1, 1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                    PixelFormat.TRANSLUCENT,
+                ).apply { gravity = Gravity.TOP or Gravity.START })
+            } catch (_: RuntimeException) {
+                // The permission was revoked, or the system refused the window.
+                return@withContext ClockBatch(0, due.size, unavailable = true)
+            }
+            try {
+                // The window server has to show the overlay before it counts for the launch.
+                delay(OVERLAY_SETTLE_MS)
+                app.startActivity(intent(alarm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                sentAt = SystemClock.elapsedRealtime()
+                // This records a request, not a confirmation: ACTION_SET_ALARM has no success result.
+                remember(REQUESTED, fingerprint(alarm, zone))
+                // Clock checks the launch as it starts, so keep the overlay up a moment longer.
+                delay(OVERLAY_SETTLE_MS)
+                ClockBatch(1, due.size - 1)
+            } catch (_: ActivityNotFoundException) {
+                ClockBatch(0, due.size, unavailable = true)
+            } catch (_: SecurityException) {
+                ClockBatch(0, due.size, unavailable = true)
+            } finally {
+                windows.removeView(overlay)
+            }
         }
     }
 
@@ -159,9 +218,16 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
         prefs.edit { putStringSet(key, records(key).filter { (it.substringBefore('|').toLongOrNull() ?: 0) > now }.toSet() + value) }
     }
 
-    private companion object {
-        const val REQUESTED = "requested"
-        const val PROMPTED = "prompted"
-        val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
+    companion object {
+        /** How long Clock gets to take one alarm before the next is sent without lmnaide resuming. */
+        const val CLOCK_GAP_MS = 5_000L
+        private const val OVERLAY_SETTLE_MS = 500L
+
+        /** Android's page for "Display over other apps", which lets lmnaide open Clock in the background. */
+        fun backgroundPermissionIntent(context: Context): Intent =
+            Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+        private const val REQUESTED = "requested"
+        private const val PROMPTED = "prompted"
+        private val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
     }
 }

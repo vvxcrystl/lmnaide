@@ -202,8 +202,18 @@ class ClockAlarmDeviceTest {
         repo.saveEvent(event.copy(reminders = listOf(60)))
         val scheduler = ReminderScheduler(context, repo, SettingsRepository(context), controller)
         val manager = context.getSystemService(NotificationManager::class.java)
-        scheduler.reschedule()
-        val posted = posted(manager, shown = true) { it.tag == "clock_setup" }.single()
+        // The installed app's own reschedule after the test install can arrive late and cancel the
+        // shared notification, so post again if it vanished.
+        var found = emptyList<android.service.notification.StatusBarNotification>()
+        repeat(3) {
+            if (found.isEmpty()) {
+                // Otherwise it would count as dismissed and stay away.
+                context.getSharedPreferences("clock_alarms", 0).edit().remove("prompted").commit()
+                scheduler.reschedule()
+                found = posted(manager, shown = true) { it.tag == "clock_setup" }
+            }
+        }
+        val posted = found.single()
         assertEquals("Add 2 alarms to Clock", posted.notification.extras.getString(Notification.EXTRA_TITLE))
         scheduler.reschedule()
         assertEquals(posted.postTime, posted(manager, shown = true) { it.tag == "clock_setup" }.single().postTime)

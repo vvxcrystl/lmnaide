@@ -103,10 +103,16 @@ class ReminderScheduler(
 
     private suspend fun scheduleNextLocked() {
         val now = System.currentTimeMillis()
+        // With "Display over other apps" allowed, due alarms go to Clock with no tap needed.
+        val clock = clockAlarms.addDueInBackground(context)
         reconcileClockSetupNotifications(now)
         if (!prefs.contains(KEY_LAST_RUN)) prefs.edit { putLong(KEY_LAST_RUN, now) }
         // Look ahead a few weeks; if nothing is due, wake up later to look again.
-        val next = triggersBetween(now, now + LOOKAHEAD).minOfOrNull { it.at } ?: (now + LOOKAHEAD)
+        var next = triggersBetween(now, now + LOOKAHEAD).minOfOrNull { it.at } ?: (now + LOOKAHEAD)
+        // Clock takes one alarm at a time, so come back for the next once it has closed.
+        if (clock.waiting > 0) next = minOf(next, now + ClockAlarmController.CLOCK_GAP_MS + 1_000)
+        // Alarms waiting for a tap go out on their own if "Display over other apps" is allowed later.
+        else if (clock.unavailable && clockAlarms.pending().isNotEmpty()) next = minOf(next, now + CLOCK_RECHECK)
         val pending = alarmIntent()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()) {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
@@ -172,7 +178,8 @@ class ReminderScheduler(
             prefs.edit { remove(KEY_CLOCK_NOTIFICATIONS) }
         }
         val pending = clockAlarms.pending(Instant.ofEpochMilli(now), zone)
-        if (pending.isEmpty()) {
+        // Sending in the background takes a few seconds per alarm. No need to ask meanwhile.
+        if (pending.isEmpty() || clockAlarms.canAddInBackground(context)) {
             notifications.cancel(CLOCK_SETUP_TAG, CLOCK_SETUP_ID)
             return
         }
@@ -197,6 +204,9 @@ class ReminderScheduler(
             .setStyle(NotificationCompat.InboxStyle().also { style -> lines.forEach(style::addLine) })
             .setContentIntent(open)
             .addAction(0, "Add to Clock", open)
+            .addAction(0, "Add automatically", PendingIntent.getActivity(context, CLOCK_SETUP_ID + 1,
+                ClockAlarmController.backgroundPermissionIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
             .setAutoCancel(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_REMINDER)
@@ -374,6 +384,7 @@ class ReminderScheduler(
         const val NAG_INTERVAL_MINUTES = 5L
         const val NAG_COUNT = 3
         val LOOKAHEAD = TimeUnit.DAYS.toMillis(21)
+        val CLOCK_RECHECK = TimeUnit.MINUTES.toMillis(15)
         val ALL_DAY_TIME: LocalTime = ClockAlarmPolicy.ALL_DAY_TIME
         val URGENT_VIBRATION = longArrayOf(0, 600, 200, 600, 200, 600)
     }
