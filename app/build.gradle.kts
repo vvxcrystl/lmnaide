@@ -12,8 +12,8 @@ android {
         applicationId = "dev.lmnaide.calendar"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "0.0.6-alpha"
+        versionCode = 7
+        versionName = "0.0.7-alpha"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
