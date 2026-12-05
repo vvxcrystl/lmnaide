@@ -2,6 +2,7 @@ package dev.lmnaide.calendar.data
 
 import androidx.room.withTransaction
 import dev.lmnaide.calendar.domain.CanadianHolidays
+import dev.lmnaide.calendar.domain.futureEventsNeedingReminderUpdate
 import dev.lmnaide.calendar.sync.CloudDatabase
 import dev.lmnaide.calendar.ui.common.EventColors
 import kotlinx.coroutines.CoroutineScope
@@ -14,8 +15,10 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.shareIn
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
+import java.time.ZoneId
 
 class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
     // Construct Room on the collecting worker, not while Application is launching.
@@ -105,6 +108,38 @@ class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
 
     suspend fun saveCalendar(calendar: CalendarEntity) {
         if (calendar.id == 0L) calendarDao.insert(calendar) else calendarDao.update(calendar)
+    }
+
+    /**
+     * Saves [calendar] and, when an existing calendar's default notifications changed, updates all
+     * future events in that calendar to match.
+     */
+    suspend fun saveCalendarWithReminders(
+        calendar: CalendarEntity,
+        appDefaultReminderMinutes: Int?,
+        now: Instant = Instant.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ) {
+        val normalized = calendar.copy(defaultReminders = calendar.defaultReminders?.distinct()?.sorted())
+        if (normalized.id == 0L) {
+            calendarDao.insert(normalized)
+            return
+        }
+        db.withTransaction {
+            val previous = calendarDao.get(normalized.id)
+            calendarDao.update(normalized)
+            if (previous != null) {
+                val updated = futureEventsNeedingReminderUpdate(
+                    previous = previous,
+                    calendar = normalized,
+                    events = eventDao.getByCalendar(normalized.id),
+                    appDefaultReminderMinutes = appDefaultReminderMinutes,
+                    now = now,
+                    zone = zone,
+                )
+                updated.forEach { eventDao.update(it) }
+            }
+        }
     }
 
     suspend fun deleteCalendar(calendar: CalendarEntity) = calendarDao.delete(calendar)
