@@ -26,10 +26,7 @@ import dev.lmnaide.calendar.ui.theme.Snowfall
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.lifecycleScope
-import androidx.core.content.edit
-import androidx.lifecycle.Lifecycle
-import dev.lmnaide.calendar.ui.event.requestClockAlarm
-import dev.lmnaide.calendar.ui.event.showClockAlarmMessage
+import dev.lmnaide.calendar.ui.event.sendClockAlarms
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -72,9 +69,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         container.cloud.setForeground(true)
-        // Picks up notification access granted in Settings and tidies setup notifications after Clock.
-        container.appScope.launch(Dispatchers.IO) { container.reminders.reschedule() }
-        requestPendingClockAlarm()
+        addClockAlarms()
     }
 
     override fun onPause() {
@@ -110,58 +105,31 @@ class MainActivity : ComponentActivity() {
         val eventId = intent.getLongExtra(EXTRA_EVENT_ID, 0L)
         val link = EventLink(eventId, intent.getLongExtra(EXTRA_INSTANCE, 0L))
         if (eventId != 0L) pendingLink.value = link
-        // From the setup notification for an alarm that was too far ahead for Clock. The notification
-        // is gone once tapped, so the request is saved until onResume can send it, even if the
-        // activity or process is recreated first. The controller also skips repeats.
-        if (intent.getBooleanExtra(EXTRA_SET_CLOCK_ALARM, false)) {
-            intent.removeExtra(EXTRA_SET_CLOCK_ALARM)
-            if (eventId != 0L) savePendingClockAlarm(link)
-        }
         // Opening a reminder counts as seeing it, which stops high-importance repeats.
         intent.getStringExtra(EXTRA_REMINDER_KEY)?.let { key ->
             container.appScope.launch { container.reminders.acknowledge(key) }
         }
     }
 
-    private val clockPrefs get() = getSharedPreferences("clock_alarm_setup", MODE_PRIVATE)
-
-    private fun savePendingClockAlarm(link: EventLink) {
-        clockPrefs.edit(commit = true) {
-            putString(KEY_PENDING_CLOCK, "${link.eventId}|${link.instanceId}|${System.currentTimeMillis()}")
-        }
-    }
-
-    /** Clock must be asked while the app is in front, so this runs from onResume. */
-    private fun requestPendingClockAlarm() {
+    /**
+     * Clock only takes alarms while lmnaide is in front, so every open sends the next alarm due
+     * within a day. Clock closing resumes lmnaide, which sends the one after. The "Add alarms to
+     * Clock" notification just opens the app.
+     */
+    private fun addClockAlarms() {
         if (clockRequest?.isActive == true) return
-        val saved = clockPrefs.getString(KEY_PENDING_CLOCK, null) ?: return
-        val parts = saved.split('|').map { it.toLongOrNull() }
-        val eventId = parts.getOrNull(0)
-        val instanceId = parts.getOrNull(1)
-        val savedAt = parts.getOrNull(2)
-        if (eventId == null || instanceId == null || savedAt == null ||
-            System.currentTimeMillis() - savedAt !in 0..PENDING_CLOCK_MAX_AGE_MS
-        ) {
-            clockPrefs.edit { remove(KEY_PENDING_CLOCK) }
-            return
-        }
         clockRequest = lifecycleScope.launch {
-            val message = requestClockAlarm(this@MainActivity, EventLink(eventId, instanceId), manual = true)
-            // Clear only after the request finishes, and only if no newer tap replaced it meanwhile.
-            if (clockPrefs.getString(KEY_PENDING_CLOCK, null) == saved) clockPrefs.edit { remove(KEY_PENDING_CLOCK) }
-            message?.let { showClockAlarmMessage(this@MainActivity, it) }
-            clockRequest = null
-            if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) requestPendingClockAlarm()
+            // Clock shows its own confirmation for each alarm, so opening the app adds no message.
+            sendClockAlarms(this@MainActivity)
+            // Picks up notification access granted in Settings and clears the Clock notification.
+            container.appScope.launch(Dispatchers.IO) { container.reminders.reschedule() }
         }
     }
 
     companion object {
-        const val EXTRA_SET_CLOCK_ALARM = "set_clock_alarm"
         private const val EXTRA_EVENT_ID = "event_id"
         private const val EXTRA_INSTANCE = "instance"
         private const val EXTRA_REMINDER_KEY = "reminder_key"
-        private const val KEY_PENDING_CLOCK = "pending"
-        private const val PENDING_CLOCK_MAX_AGE_MS = 60 * 60 * 1000L
 
         fun eventIntent(context: Context, eventId: Long, instanceId: Long, reminderKey: String? = null): Intent =
             Intent(context, MainActivity::class.java)

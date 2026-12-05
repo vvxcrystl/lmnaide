@@ -21,7 +21,6 @@ import dev.lmnaide.calendar.data.EventKind
 import dev.lmnaide.calendar.data.Importance
 import dev.lmnaide.calendar.data.Recurrence
 import dev.lmnaide.calendar.data.SettingsRepository
-import dev.lmnaide.calendar.domain.Occurrence
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -84,9 +83,11 @@ class ClockAlarmDeviceTest {
 
     private fun EventEntity.instance() = localStart().toEpochSecond(ZoneOffset.UTC)
 
+    private suspend fun send() = controller.addDue(context)
+
     @Test fun nativeIntentContainsThirtyMinuteTimeAndDeduplicatesAcrossControllerRestart() = runBlocking {
         val event = event()
-        assertEquals(ClockAlarmResult.REQUESTED, controller.request(context, event.id, event.instance()))
+        assertEquals(ClockBatch(1, 0), send())
         val intent = context.launches.single()
         val at = event.localStart().minusMinutes(30)
         assertEquals(AlarmClock.ACTION_SET_ALARM, intent.action)
@@ -96,66 +97,72 @@ class ClockAlarmDeviceTest {
         assertTrue(intent.getBooleanExtra(AlarmClock.EXTRA_VIBRATE, false))
         assertFalse(intent.hasExtra(AlarmClock.EXTRA_DAYS))
         assertTrue(intent.getStringExtra(AlarmClock.EXTRA_MESSAGE)!!.contains(event.title))
-        assertEquals(ClockAlarmResult.ALREADY_REQUESTED,
-            ClockAlarmController(context, repo).request(context, event.id, event.instance()))
+        assertEquals(ClockBatch(0, 0), ClockAlarmController(context, repo).addDue(context))
         assertEquals(1, context.launches.size)
     }
 
-    @Test fun unavailableClockCanBeRetriedAndDoesNotRecordSuccess() = runBlocking {
+    @Test fun everyNotificationTimeWithinADayIsSentOneAtATime() = runBlocking {
         val event = event()
+        repo.saveEvent(event.copy(reminders = listOf(60, 7 * 24 * 60)))
+        // Clock keeps only one of several requests sent at once.
+        assertEquals(ClockBatch(1, 1), send())
+        assertEquals(ClockBatch(1, 0), send())
+        assertEquals(ClockBatch(0, 0), send())
+        val times = context.launches.map { it.getIntExtra(AlarmClock.EXTRA_HOUR, -1) * 60 + it.getIntExtra(AlarmClock.EXTRA_MINUTES, -1) }
+        val start = event.localStart()
+        assertEquals(listOf(start.minusMinutes(60), start.minusMinutes(30)).map { it.hour * 60 + it.minute }, times)
+    }
+
+    @Test fun unavailableClockCanBeRetriedAndDoesNotRecordSuccess() = runBlocking {
+        event()
         context.unavailable = true
-        assertEquals(ClockAlarmResult.UNAVAILABLE, controller.request(context, event.id, event.instance()))
+        assertEquals(ClockBatch(0, 1, unavailable = true), send())
         context.unavailable = false
-        assertEquals(ClockAlarmResult.REQUESTED, controller.request(context, event.id, event.instance()))
+        assertEquals(ClockBatch(1, 0), send())
     }
 
     @Test fun leavingActivityDuringLoadDoesNotRecordABlockedBackgroundLaunch() = runBlocking {
-        val event = event()
+        event()
         val paused = object : ContextWrapper(context), LifecycleOwner {
             override val lifecycle: Lifecycle = LifecycleRegistry.createUnsafe(this)
             override fun startActivity(intent: Intent) = error("Must not launch from a paused activity")
         }
-        assertEquals(ClockAlarmResult.UNAVAILABLE, controller.request(paused, event.id, event.instance()))
-        assertEquals(ClockAlarmResult.REQUESTED, controller.request(context, event.id, event.instance()))
+        assertEquals(ClockBatch(0, 1, unavailable = true), controller.addDue(paused))
+        assertEquals(ClockBatch(1, 0), send())
     }
 
-    @Test fun staleActionsRecheckDeletionPriorityAndTaskCompletion() = runBlocking {
+    @Test fun lowerPriorityCompletedAndDeletedItemsAreNotSent() = runBlocking {
         val event = event()
         repo.saveEvent(event.copy(importance = Importance.LOW))
-        assertEquals(ClockAlarmResult.INELIGIBLE, controller.request(context, event.id, event.instance()))
+        assertEquals(0, send().sent)
         repo.saveEvent(event.copy(kind = EventKind.TASK, completions = listOf(event.localStart().toLocalDate().toEpochDay())))
-        assertEquals(ClockAlarmResult.INELIGIBLE, controller.request(context, event.id, event.instance()))
+        assertEquals(0, send().sent)
         repo.deleteEvent(event)
-        assertEquals(ClockAlarmResult.INELIGIBLE, controller.request(context, event.id, event.instance()))
+        assertEquals(0, send().sent)
         assertTrue(context.launches.isEmpty())
     }
 
     @Test fun laterDatesAndPastTimesNeverLaunchClock() = runBlocking {
-        val future = event(LocalDateTime.now().plusDays(5))
-        assertEquals(ClockAlarmResult.TOO_EARLY, controller.request(context, future.id, future.instance()))
-        val past = event(LocalDateTime.now().minusHours(1))
-        assertEquals(ClockAlarmResult.PAST, controller.request(context, past.id, past.instance()))
+        event(LocalDateTime.now().plusDays(5))
+        event(LocalDateTime.now().minusHours(1))
+        assertEquals(0, send().sent)
         assertTrue(context.launches.isEmpty())
     }
 
-    @Test fun skippedOrMovedRecurringOccurrenceCannotBeRecreatedFromAnOldNotification() = runBlocking {
+    @Test fun skippedRecurringOccurrenceIsNotSent() = runBlocking {
         val event = event().copy(recurrence = Recurrence.DAILY)
         repo.saveEvent(event.copy(exceptions = listOf(event.localStart().toLocalDate().toEpochDay())))
-        assertEquals(ClockAlarmResult.INELIGIBLE, controller.request(context, event.id, event.instance()))
-        val shifted = event.copy(start = event.start + 3_600_000, end = event.end + 3_600_000)
-        repo.saveEvent(shifted)
-        assertEquals(ClockAlarmResult.INELIGIBLE, controller.request(context, event.id, event.instance()))
+        assertEquals(0, send().sent)
         assertTrue(context.launches.isEmpty())
     }
 
     @Test fun changingTimeCreatesANewRequestButChangingNotesDoesNot() = runBlocking {
         val event = event()
-        assertEquals(ClockAlarmResult.REQUESTED, controller.request(context, event.id, event.instance()))
+        assertEquals(1, send().sent)
         repo.saveEvent(event.copy(description = "Updated notes"))
-        assertEquals(ClockAlarmResult.ALREADY_REQUESTED, controller.request(context, event.id, event.instance()))
-        val shifted = event.copy(start = event.start + 3_600_000, end = event.end + 3_600_000)
-        repo.saveEvent(shifted)
-        assertEquals(ClockAlarmResult.REQUESTED, controller.request(context, event.id, shifted.instance()))
+        assertEquals(0, send().sent)
+        repo.saveEvent(event.copy(start = event.start + 3_600_000, end = event.end + 3_600_000))
+        assertEquals(1, send().sent)
         assertEquals(2, context.launches.size)
     }
 
@@ -172,13 +179,14 @@ class ClockAlarmDeviceTest {
         manager.cancel(key.hashCode())
     }
 
-    @Test fun setupPromptIsDeduplicatedAndRemovedWhenEventIsDeleted() = runBlocking {
+    @Test fun oneSetupNotificationListsDueAlarmsAndGoesAwayOnceNothingIsDue() = runBlocking {
         val event = event()
+        repo.saveEvent(event.copy(reminders = listOf(60)))
         val scheduler = ReminderScheduler(context, repo, SettingsRepository(context), controller)
         val manager = context.getSystemService(NotificationManager::class.java)
         scheduler.reschedule()
         val posted = manager.activeNotifications.single { it.tag == "clock_setup" }
-        assertTrue(posted.notification.extras.getString(Notification.EXTRA_TITLE)!!.contains(event.title))
+        assertEquals("Add 2 alarms to Clock", posted.notification.extras.getString(Notification.EXTRA_TITLE))
         scheduler.reschedule()
         assertEquals(posted.postTime, manager.activeNotifications.single { it.tag == "clock_setup" }.postTime)
         repo.deleteEvent(event)

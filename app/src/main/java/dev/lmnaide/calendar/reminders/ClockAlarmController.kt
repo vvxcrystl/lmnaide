@@ -5,14 +5,15 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.provider.AlarmClock
-import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.edit
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import dev.lmnaide.calendar.data.CalendarRepository
+import dev.lmnaide.calendar.data.Importance
 import dev.lmnaide.calendar.data.Recurrence
 import dev.lmnaide.calendar.domain.Occurrence
 import dev.lmnaide.calendar.domain.RecurrenceExpander
+import dev.lmnaide.calendar.ui.common.Fmt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,84 +22,105 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
-enum class ClockAlarmResult { REQUESTED, ALREADY_REQUESTED, TOO_EARLY, PAST, INELIGIBLE, UNAVAILABLE, UNSUPPORTED_TIME }
+/**
+ * [sent] is 1 when an alarm went to Clock, and [waiting] counts the due alarms after it.
+ * [unavailable] means Clock couldn't be opened.
+ */
+data class ClockBatch(val sent: Int, val waiting: Int, val unavailable: Boolean = false)
 
-/** Foreground-only handoff to the user's Clock app. The receiving app owns the alarm afterwards. */
+/**
+ * Hands Clock every high-importance alarm due within the next 24 hours. Android only lets lmnaide
+ * open Clock while it's in front, so this runs when the app opens, after a save, and from the
+ * "Add alarms to Clock" notification. Clock keeps only one of several requests sent at once, so
+ * each call sends one alarm; when Clock closes, lmnaide resumes and sends the next.
+ * Clock owns the alarms afterwards.
+ */
 class ClockAlarmController(context: Context, private val repository: CalendarRepository) {
     private val prefs = context.getSharedPreferences("clock_alarms", Context.MODE_PRIVATE)
     private val mutex = Mutex()
 
-    fun plan(occurrence: Occurrence): ClockAlarmPlan = ClockAlarmPolicy.plan(occurrence)
+    /** Alarms Clock can take now that haven't been sent yet. */
+    suspend fun pending(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): List<ClockAlarm> {
+        val today = now.atZone(zone).toLocalDate()
+        val requested = records(REQUESTED)
+        return repository.getAllEvents()
+            .filter { it.importance == Importance.HIGH }
+            .flatMap { event ->
+                // An alarm can be due today for an occurrence as far ahead as its earliest notification.
+                val reach = (event.reminders.maxOrNull() ?: 0) / (24 * 60) + 2L
+                RecurrenceExpander.expand(event, 0, "", today.minusDays(1), today.plusDays(reach), zone)
+            }
+            .flatMap { ClockAlarmPolicy.alarms(it, zone) }
+            .filter { ClockAlarmPolicy.status(it, now, zone) == ClockAlarmStatus.READY }
+            .filter { fingerprint(it, zone) !in requested }
+            .sortedBy { it.at.toInstant() }
+    }
 
-    suspend fun request(context: Context, eventId: Long, instanceId: Long): ClockAlarmResult = mutex.withLock {
-        // Re-read the event so stale notification actions cannot recreate a deleted/completed alarm.
-        val event = repository.getEvent(eventId) ?: return@withLock ClockAlarmResult.INELIGIBLE
+    suspend fun addDue(context: Context): ClockBatch = mutex.withLock {
         val zone = ZoneId.systemDefault()
+        val due = pending(zone = zone)
+        val alarm = due.firstOrNull() ?: return@withLock ClockBatch(0, 0)
+        val waiting = due.size - 1
+        withContext(Dispatchers.Main.immediate) {
+            // Reading Room may suspend while the user leaves. A blocked background start can fail
+            // silently, so don't record it as sent.
+            val owner = lifecycleOwner(context)
+            if (owner != null && !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                return@withContext ClockBatch(0, due.size, unavailable = true)
+            }
+            try {
+                context.startActivity(intent(alarm))
+            } catch (_: ActivityNotFoundException) {
+                return@withContext ClockBatch(0, due.size, unavailable = true)
+            } catch (_: SecurityException) {
+                return@withContext ClockBatch(0, due.size, unavailable = true)
+            }
+            // This records a request, not a confirmation: ACTION_SET_ALARM has no success result.
+            remember(REQUESTED, fingerprint(alarm, zone))
+            ClockBatch(1, waiting)
+        }
+    }
+
+    /** The Clock alarms for one occurrence of an event, for messages after a save. */
+    suspend fun alarmsFor(eventId: Long, instanceId: Long, zone: ZoneId = ZoneId.systemDefault()): List<ClockAlarm> {
+        val event = repository.getEvent(eventId) ?: return emptyList()
         val date = if (event.recurrence == Recurrence.NONE) event.localStart(zone).toLocalDate()
         else if (instanceId != 0L) Occurrence.instanceStart(instanceId).toLocalDate() else LocalDate.now(zone)
         val occurrence = RecurrenceExpander.expand(event, 0, "", date, date, zone)
             .firstOrNull { event.recurrence == Recurrence.NONE || instanceId == 0L || it.instanceId == instanceId }
-            ?: return@withLock ClockAlarmResult.INELIGIBLE
-        val plan = plan(occurrence)
-        when (plan.status) {
-            ClockAlarmStatus.TOO_EARLY -> return@withLock ClockAlarmResult.TOO_EARLY
-            ClockAlarmStatus.PAST -> return@withLock ClockAlarmResult.PAST
-            ClockAlarmStatus.INELIGIBLE -> return@withLock ClockAlarmResult.INELIGIBLE
-            ClockAlarmStatus.UNSUPPORTED_TIME -> return@withLock ClockAlarmResult.UNSUPPORTED_TIME
-            ClockAlarmStatus.READY -> Unit
-        }
-        val fingerprint = fingerprint(occurrence, zone)
-        if (fingerprint in records(REQUESTED)) return@withLock ClockAlarmResult.ALREADY_REQUESTED
-        val at = checkNotNull(plan.alarmAt)
-        val intent = Intent(AlarmClock.ACTION_SET_ALARM)
-            .putExtra(AlarmClock.EXTRA_HOUR, at.hour)
-            .putExtra(AlarmClock.EXTRA_MINUTES, at.minute)
-            .putExtra(AlarmClock.EXTRA_MESSAGE, label(occurrence))
-            .putExtra(AlarmClock.EXTRA_VIBRATE, true)
-            .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
-        try {
-            val launched = withContext(Dispatchers.Main.immediate) {
-                // Reading Room may suspend while the user leaves. A blocked background start can
-                // fail silently, so do not record it as a successful handoff.
-                val owner = lifecycleOwner(context)
-                if (owner != null && !owner.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
-                    false
-                } else {
-                    context.startActivity(intent)
-                    true
-                }
-            }
-            if (!launched) return@withLock ClockAlarmResult.UNAVAILABLE
-        } catch (_: ActivityNotFoundException) {
-            return@withLock ClockAlarmResult.UNAVAILABLE
-        } catch (_: SecurityException) {
-            return@withLock ClockAlarmResult.UNAVAILABLE
-        }
-        // This records a request, not a confirmation: ACTION_SET_ALARM has no success result.
-        remember(REQUESTED, fingerprint)
-        NotificationManagerCompat.from(context).cancel("clock_setup", fingerprint.hashCode())
-        ClockAlarmResult.REQUESTED
+            ?: return emptyList()
+        return ClockAlarmPolicy.alarms(occurrence, zone)
     }
 
-    internal fun needsSetupPrompt(occurrence: Occurrence, zone: ZoneId): Boolean {
-        val fingerprint = fingerprint(occurrence, zone)
-        return fingerprint !in records(REQUESTED) && fingerprint !in records(PROMPTED)
-    }
+    internal fun wasRequested(alarm: ClockAlarm, zone: ZoneId): Boolean = fingerprint(alarm, zone) in records(REQUESTED)
 
-    internal fun markPrompted(occurrence: Occurrence, zone: ZoneId) = remember(PROMPTED, fingerprint(occurrence, zone))
+    internal fun wasPrompted(alarm: ClockAlarm, zone: ZoneId): Boolean = fingerprint(alarm, zone) in records(PROMPTED)
 
-    internal fun wasRequested(occurrence: Occurrence, zone: ZoneId): Boolean = fingerprint(occurrence, zone) in records(REQUESTED)
+    internal fun markPrompted(alarm: ClockAlarm, zone: ZoneId) = remember(PROMPTED, fingerprint(alarm, zone))
 
-    internal fun fingerprint(occurrence: Occurrence, zone: ZoneId): String {
-        val at = ClockAlarmPolicy.alarmAt(occurrence, zone).toInstant().toEpochMilli()
-        val value = "${occurrence.key}|$at|${label(occurrence)}"
+    private fun intent(alarm: ClockAlarm) = Intent(AlarmClock.ACTION_SET_ALARM)
+        .putExtra(AlarmClock.EXTRA_HOUR, alarm.at.hour)
+        .putExtra(AlarmClock.EXTRA_MINUTES, alarm.at.minute)
+        .putExtra(AlarmClock.EXTRA_MESSAGE, label(alarm))
+        .putExtra(AlarmClock.EXTRA_VIBRATE, true)
+        .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
+
+    private fun fingerprint(alarm: ClockAlarm, zone: ZoneId): String {
+        val at = alarm.at.withZoneSameInstant(zone).toInstant().toEpochMilli()
+        val value = "${alarm.occurrence.key}|$at|${label(alarm)}"
         val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         return "$at|$digest"
     }
 
-    private fun label(occurrence: Occurrence) = "${occurrence.event.title.ifBlank { "(No title)" }} — 30 min before (${occurrence.startDate})"
+    /** "Dentist, 30 minutes before, Dec 6" */
+    private fun label(alarm: ClockAlarm): String {
+        val occurrence = alarm.occurrence
+        val reminder = Fmt.reminder(alarm.minutes, occurrence.allDay, use24h = false).replaceFirstChar { it.lowercase() }
+        return "${occurrence.event.title.ifBlank { "(No title)" }}, $reminder, ${occurrence.startDate.format(DAY)}"
+    }
 
     private tailrec fun lifecycleOwner(context: Context): LifecycleOwner? = when (context) {
         is LifecycleOwner -> context
@@ -108,6 +130,7 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
 
     private fun records(key: String): Set<String> = prefs.getStringSet(key, emptySet()).orEmpty()
 
+    /** Records start with the alarm's epoch millis, so passed alarms are dropped as new ones arrive. */
     private fun remember(key: String, value: String) {
         val now = Instant.now().toEpochMilli()
         prefs.edit { putStringSet(key, records(key).filter { (it.substringBefore('|').toLongOrNull() ?: 0) > now }.toSet() + value) }
@@ -116,5 +139,6 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
     private companion object {
         const val REQUESTED = "requested"
         const val PROMPTED = "prompted"
+        val DAY: DateTimeFormatter = DateTimeFormatter.ofPattern("MMM d")
     }
 }

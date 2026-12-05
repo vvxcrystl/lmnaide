@@ -11,7 +11,9 @@ import dev.lmnaide.calendar.data.SettingsRepository
 import dev.lmnaide.calendar.domain.EditScope
 import dev.lmnaide.calendar.domain.Occurrence
 import dev.lmnaide.calendar.reminders.ClockAlarmController
-import dev.lmnaide.calendar.reminders.ClockAlarmPlan
+import dev.lmnaide.calendar.reminders.ClockAlarm
+import dev.lmnaide.calendar.reminders.ClockAlarmPolicy
+import dev.lmnaide.calendar.reminders.ClockAlarmStatus
 import dev.lmnaide.calendar.ui.EventLink
 import dev.lmnaide.calendar.ui.common.appViewModelFactory
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +22,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
 
 sealed interface DetailState {
     data object Loading : DetailState
@@ -62,8 +66,14 @@ class EventDetailViewModel(
         return Occurrence(event, start, start.plus(length), event.displayColor(calendar?.color ?: 0), calendar?.name.orEmpty())
     }
 
-    /** When a high-importance occurrence's Clock alarm can be requested, if at all. */
-    fun clockAlarmPlan(occurrence: Occurrence): ClockAlarmPlan = clockAlarms.plan(occurrence)
+    /** A high-importance occurrence's Clock alarms that haven't passed, with whether each went to Clock. */
+    fun clockAlarms(occurrence: Occurrence): List<ClockAlarmState> {
+        val zone = ZoneId.systemDefault()
+        val now = Instant.now()
+        return ClockAlarmPolicy.alarms(occurrence, zone)
+            .map { ClockAlarmState(it, ClockAlarmPolicy.status(it, now, zone), clockAlarms.wasRequested(it, zone)) }
+            .filter { it.status != ClockAlarmStatus.PAST }
+    }
 
     fun delete(occurrence: Occurrence, scope: EditScope) {
         viewModelScope.launch {
@@ -93,3 +103,5 @@ class EventDetailViewModel(
         }
     }
 }
+
+data class ClockAlarmState(val alarm: ClockAlarm, val status: ClockAlarmStatus, val sent: Boolean)
