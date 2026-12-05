@@ -117,6 +117,7 @@ class MainActivity : ComponentActivity() {
      * Clock" notification just opens the app.
      */
     private fun addClockAlarms() {
+        container.clockAlarms.clockClosed()
         if (clockRequest?.isActive == true) return
         clockRequest = lifecycleScope.launch {
             // Clock shows its own confirmation for each alarm, so opening the app adds no message.

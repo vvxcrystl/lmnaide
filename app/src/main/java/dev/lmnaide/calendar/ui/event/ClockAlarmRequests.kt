@@ -57,7 +57,7 @@ internal fun clockAlarmMessage(batch: ClockBatch, statuses: List<ClockAlarmStatu
         if (edited && statuses.isNotEmpty()) " Delete any older alarms for this event in Clock." else ""
     ClockAlarmStatus.TOO_EARLY in statuses -> "Clock gets this event's alarms a day ahead, when you open lmnaide or tap its notification."
     ClockAlarmStatus.UNSUPPORTED_TIME in statuses -> "Clock can't use one of this event's alarm times because of a clock change. lmnaide's own reminder still works."
-    manual && ClockAlarmStatus.READY in statuses -> "Already added to Clock. Check Clock for the alarm."
+    manual && batch.waiting == 0 && ClockAlarmStatus.READY in statuses -> "Already added to Clock. Check Clock for the alarm."
     else -> null
 }
 

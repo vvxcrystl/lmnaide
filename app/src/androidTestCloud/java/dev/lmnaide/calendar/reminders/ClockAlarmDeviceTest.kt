@@ -14,6 +14,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import dev.lmnaide.calendar.container
 import dev.lmnaide.calendar.data.AppDatabase
 import dev.lmnaide.calendar.data.CalendarRepository
 import dev.lmnaide.calendar.data.EventEntity
@@ -63,6 +64,9 @@ class ClockAlarmDeviceTest {
             InstrumentationRegistry.getInstrumentation().uiAutomation
                 .grantRuntimePermission(context.packageName, "android.permission.POST_NOTIFICATIONS")
         }
+        // The installed app reschedules after an update and shares the "Add alarms to Clock"
+        // notification. Let that run finish so it can't cancel one a test posts.
+        context.container.reminders.reschedule()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java).build()
         repo = CalendarRepository({ db }, scope)
         repo.ensureDefaults()
@@ -83,7 +87,11 @@ class ClockAlarmDeviceTest {
 
     private fun EventEntity.instance() = localStart().toEpochSecond(ZoneOffset.UTC)
 
-    private suspend fun send() = controller.addDue(context)
+    /** Each send follows Clock closing, as when MainActivity resumes. */
+    private suspend fun send(): ClockBatch {
+        controller.clockClosed()
+        return controller.addDue(context)
+    }
 
     @Test fun nativeIntentContainsThirtyMinuteTimeAndDeduplicatesAcrossControllerRestart() = runBlocking {
         val event = event()
@@ -111,6 +119,16 @@ class ClockAlarmDeviceTest {
         val times = context.launches.map { it.getIntExtra(AlarmClock.EXTRA_HOUR, -1) * 60 + it.getIntExtra(AlarmClock.EXTRA_MINUTES, -1) }
         val start = event.localStart()
         assertEquals(listOf(start.minusMinutes(60), start.minusMinutes(30)).map { it.hour * 60 + it.minute }, times)
+    }
+
+    @Test fun nothingElseGoesOutUntilClockCloses() = runBlocking {
+        val event = event()
+        repo.saveEvent(event.copy(reminders = listOf(60)))
+        assertEquals(ClockBatch(1, 1), send())
+        // A double tap or a save while Clock is open would otherwise be dropped by Clock.
+        assertEquals(ClockBatch(0, 1), controller.addDue(context))
+        assertEquals(1, context.launches.size)
+        assertEquals(ClockBatch(1, 0), send())
     }
 
     @Test fun unavailableClockCanBeRetriedAndDoesNotRecordSuccess() = runBlocking {
@@ -174,7 +192,7 @@ class ClockAlarmDeviceTest {
         scheduler.fireDue()
         val manager = context.getSystemService(NotificationManager::class.java)
         val key = "${event.id}@${event.instance()}"
-        val posted = manager.activeNotifications.single { it.tag == null && it.id == key.hashCode() }
+        val posted = posted(manager, shown = true) { it.tag == null && it.id == key.hashCode() }.single()
         assertEquals("High importance: ${event.title}", posted.notification.extras.getString(Notification.EXTRA_TITLE))
         manager.cancel(key.hashCode())
     }
@@ -185,12 +203,24 @@ class ClockAlarmDeviceTest {
         val scheduler = ReminderScheduler(context, repo, SettingsRepository(context), controller)
         val manager = context.getSystemService(NotificationManager::class.java)
         scheduler.reschedule()
-        val posted = manager.activeNotifications.single { it.tag == "clock_setup" }
+        val posted = posted(manager, shown = true) { it.tag == "clock_setup" }.single()
         assertEquals("Add 2 alarms to Clock", posted.notification.extras.getString(Notification.EXTRA_TITLE))
         scheduler.reschedule()
-        assertEquals(posted.postTime, manager.activeNotifications.single { it.tag == "clock_setup" }.postTime)
+        assertEquals(posted.postTime, posted(manager, shown = true) { it.tag == "clock_setup" }.single().postTime)
         repo.deleteEvent(event)
         scheduler.reschedule()
-        assertFalse(manager.activeNotifications.any { it.tag == "clock_setup" })
+        assertTrue(posted(manager, shown = false) { it.tag == "clock_setup" }.isEmpty())
+    }
+
+    /** The system posts and cancels notifications asynchronously, so wait up to 2 s for the change. */
+    private fun posted(
+        manager: NotificationManager, shown: Boolean, match: (android.service.notification.StatusBarNotification) -> Boolean,
+    ): List<android.service.notification.StatusBarNotification> {
+        repeat(20) {
+            val found = manager.activeNotifications.filter(match)
+            if (found.isNotEmpty() == shown) return found
+            Thread.sleep(100)
+        }
+        return manager.activeNotifications.filter(match)
     }
 }

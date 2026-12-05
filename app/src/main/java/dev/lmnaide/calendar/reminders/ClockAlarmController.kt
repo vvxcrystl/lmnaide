@@ -41,6 +41,17 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
     private val prefs = context.getSharedPreferences("clock_alarms", Context.MODE_PRIVATE)
     private val mutex = Mutex()
 
+    /**
+     * Set once an alarm goes to Clock and cleared by [clockClosed]. Another request sent before
+     * Clock closes would be dropped, so none goes out meanwhile.
+     */
+    @Volatile private var awaitingClock = false
+
+    /** MainActivity calls this from onResume: Clock has closed and the next alarm can go. */
+    fun clockClosed() {
+        awaitingClock = false
+    }
+
     /** Alarms Clock can take now that haven't been sent yet. */
     suspend fun pending(now: Instant = Instant.now(), zone: ZoneId = ZoneId.systemDefault()): List<ClockAlarm> {
         val today = now.atZone(zone).toLocalDate()
@@ -54,7 +65,7 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
             }
             .flatMap { ClockAlarmPolicy.alarms(it, zone) }
             .filter { ClockAlarmPolicy.status(it, now, zone) == ClockAlarmStatus.READY }
-            .filter { fingerprint(it, zone) !in requested }
+            .filter { fingerprint(it, zone) !in requested && legacyFingerprint(it, zone) !in requested }
             .sortedBy { it.at.toInstant() }
     }
 
@@ -62,6 +73,7 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
         val zone = ZoneId.systemDefault()
         val due = pending(zone = zone)
         val alarm = due.firstOrNull() ?: return@withLock ClockBatch(0, 0)
+        if (awaitingClock) return@withLock ClockBatch(0, due.size)
         val waiting = due.size - 1
         withContext(Dispatchers.Main.immediate) {
             // Reading Room may suspend while the user leaves. A blocked background start can fail
@@ -77,6 +89,7 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
             } catch (_: SecurityException) {
                 return@withContext ClockBatch(0, due.size, unavailable = true)
             }
+            awaitingClock = true
             // This records a request, not a confirmation: ACTION_SET_ALARM has no success result.
             remember(REQUESTED, fingerprint(alarm, zone))
             ClockBatch(1, waiting)
@@ -94,7 +107,8 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
         return ClockAlarmPolicy.alarms(occurrence, zone)
     }
 
-    internal fun wasRequested(alarm: ClockAlarm, zone: ZoneId): Boolean = fingerprint(alarm, zone) in records(REQUESTED)
+    internal fun wasRequested(alarm: ClockAlarm, zone: ZoneId): Boolean =
+        records(REQUESTED).let { fingerprint(alarm, zone) in it || legacyFingerprint(alarm, zone) in it }
 
     internal fun wasPrompted(alarm: ClockAlarm, zone: ZoneId): Boolean = fingerprint(alarm, zone) in records(PROMPTED)
 
@@ -107,12 +121,21 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
         .putExtra(AlarmClock.EXTRA_VIBRATE, true)
         .putExtra(AlarmClock.EXTRA_SKIP_UI, true)
 
-    private fun fingerprint(alarm: ClockAlarm, zone: ZoneId): String {
-        val at = alarm.at.withZoneSameInstant(zone).toInstant().toEpochMilli()
-        val value = "${alarm.occurrence.key}|$at|${label(alarm)}"
-        val digest = MessageDigest.getInstance("SHA-256").digest(value.toByteArray(Charsets.UTF_8))
+    private fun fingerprint(alarm: ClockAlarm, zone: ZoneId): String =
+        digest(alarm.occurrence.key, alarm.at.withZoneSameInstant(zone).toInstant().toEpochMilli(), label(alarm))
+
+    private fun digest(key: String, at: Long, label: String): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest("$key|$at|$label".toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
         return "$at|$digest"
+    }
+
+    /** 0.0.7-alpha and earlier sent only the 30-minute alarm, with another label. Don't send it twice. */
+    private fun legacyFingerprint(alarm: ClockAlarm, zone: ZoneId): String? {
+        if (alarm.minutes != ClockAlarmPolicy.MINUTES_BEFORE) return null
+        val occurrence = alarm.occurrence
+        val label = "${occurrence.event.title.ifBlank { "(No title)" }} — 30 min before (${occurrence.startDate})"
+        return digest(occurrence.key, alarm.at.withZoneSameInstant(zone).toInstant().toEpochMilli(), label)
     }
 
     /** "Dentist, 30 minutes before, Dec 6" */
