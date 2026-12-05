@@ -82,10 +82,12 @@ import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.InputChip
 import androidx.compose.material3.InputChipDefaults
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ManageCalendarsViewModel(private val repository: CalendarRepository, settingsRepository: SettingsRepository) : ViewModel() {
     val settings: StateFlow<Settings> = settingsRepository.settings
@@ -93,8 +95,23 @@ class ManageCalendarsViewModel(private val repository: CalendarRepository, setti
     val calendars: StateFlow<List<CalendarEntity>> = repository.calendars
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
-    fun save(calendar: CalendarEntity) {
-        viewModelScope.launch { repository.saveCalendar(calendar) }
+    var isSaving by mutableStateOf(false)
+        private set
+
+    fun save(calendar: CalendarEntity, onSaved: () -> Unit = {}) {
+        if (isSaving) return
+        isSaving = true
+        viewModelScope.launch {
+            try {
+                // Keep the write running even if the screen closes right as it finishes.
+                withContext(NonCancellable) {
+                    repository.saveCalendarWithReminders(calendar, settings.value.defaultReminderMinutes)
+                }
+                onSaved()
+            } finally {
+                isSaving = false
+            }
+        }
     }
 
     fun delete(calendar: CalendarEntity) {
@@ -208,8 +225,9 @@ fun ManageCalendarsScreen(
         CalendarDialog(
             initial = calendar,
             settings = settings,
-            onSave = { viewModel.save(it); closeEditor() },
-            onDismiss = closeEditor,
+            isSaving = viewModel.isSaving,
+            onSave = { updated -> viewModel.save(updated) { closeEditor() } },
+            onDismiss = { if (!viewModel.isSaving) closeEditor() },
         )
     }
     deleting?.let { calendar ->
@@ -225,14 +243,24 @@ fun ManageCalendarsScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun CalendarDialog(initial: CalendarEntity, settings: Settings, onSave: (CalendarEntity) -> Unit, onDismiss: () -> Unit) {
-    var name by remember { mutableStateOf(initial.name) }
-    var color by remember { mutableStateOf(initial.color) }
-    var keywords by remember { mutableStateOf(initial.keywords) }
-    var importance by remember { mutableStateOf(initial.defaultImportance) }
-    var reminders by remember { mutableStateOf(initial.defaultReminders) }
-    var publicDetails by remember { mutableStateOf(initial.publicDetails) }
+private fun CalendarDialog(
+    initial: CalendarEntity,
+    settings: Settings,
+    isSaving: Boolean,
+    onSave: (CalendarEntity) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by remember(initial.id) { mutableStateOf(initial.name) }
+    var color by remember(initial.id) { mutableStateOf(initial.color) }
+    var keywords by remember(initial.id) { mutableStateOf(initial.keywords) }
+    var importance by remember(initial.id) { mutableStateOf(initial.defaultImportance) }
+    var reminders by remember(initial.id) { mutableStateOf(initial.defaultReminders) }
+    var publicDetails by remember(initial.id) { mutableStateOf(initial.publicDetails) }
     val normalizedKeywords = keywords.split(',').map { it.trim() }.filter { it.isNotEmpty() }.joinToString(", ")
+    val normalizedReminders = reminders?.distinct()?.sorted()
+    val oldEffective = initial.newEventReminders(settings.defaultReminderMinutes).distinct().sorted()
+    val newEffective = (normalizedReminders ?: listOfNotNull(settings.defaultReminderMinutes)).distinct().sorted()
+    val updatesFutureEvents = initial.id != 0L && oldEffective != newEffective
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial.id == 0L) "New calendar" else "Edit calendar") },
@@ -260,6 +288,7 @@ private fun CalendarDialog(initial: CalendarEntity, settings: Settings, onSave: 
                     appDefault = settings.defaultReminderMinutes,
                     accent = Color(color),
                     use24h = settings.use24Hour,
+                    updatesFutureEvents = updatesFutureEvents,
                     onChange = { reminders = it },
                 )
                 if (dev.lmnaide.calendar.BuildConfig.CLOUD_ENABLED) {
@@ -309,17 +338,30 @@ private fun CalendarDialog(initial: CalendarEntity, settings: Settings, onSave: 
         },
         confirmButton = {
             TextButton(
-                onClick = { onSave(initial.copy(name = name.trim(), color = color, keywords = normalizedKeywords, defaultImportance = importance, defaultReminders = reminders, publicDetails = publicDetails)) },
-                enabled = SyncLimits.validCalendar(name.trim(), normalizedKeywords),
+                onClick = {
+                    onSave(
+                        initial.copy(
+                            name = name.trim(),
+                            color = color,
+                            keywords = normalizedKeywords,
+                            defaultImportance = importance,
+                            defaultReminders = normalizedReminders,
+                            publicDetails = publicDetails,
+                        ),
+                    )
+                },
+                enabled = !isSaving &&
+                    SyncLimits.validCalendar(name.trim(), normalizedKeywords) &&
+                    (normalizedReminders == null || SyncLimits.validReminders(normalizedReminders)),
             ) { Text("Save") }
         },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        dismissButton = { TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") } },
     )
 }
 
 /**
- * Notifications that new events in this calendar start with. Null follows the app's default
- * notification until one is added or removed here.
+ * Notifications for events in this calendar. Null follows the app's default notification until
+ * one is added or removed here. Changing an existing calendar updates its upcoming events too.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -328,6 +370,7 @@ private fun DefaultRemindersSelector(
     appDefault: Int?,
     accent: Color,
     use24h: Boolean,
+    updatesFutureEvents: Boolean,
     onChange: (List<Int>?) -> Unit,
 ) {
     val shown = (reminders ?: listOfNotNull(appDefault)).distinct().sorted()
@@ -364,9 +407,12 @@ private fun DefaultRemindersSelector(
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 4.dp)) {
             Text(
                 when {
+                    updatesFutureEvents && reminders == null -> "Updates upcoming events to match Settings"
+                    updatesFutureEvents && shown.isEmpty() -> "Turns off notifications for upcoming and new events"
+                    updatesFutureEvents -> "Updates upcoming events and applies to new ones"
                     reminders == null -> "Same as your default notification in Settings"
-                    shown.isEmpty() -> "New events in this calendar won't notify you"
-                    else -> "New events in this calendar start with these"
+                    shown.isEmpty() -> "Events in this calendar won't notify you"
+                    else -> "Events in this calendar use these notifications"
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,

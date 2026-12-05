@@ -31,6 +31,17 @@ object RecurrenceExpander {
         zone: ZoneId = ZoneId.systemDefault(),
     ): Occurrence? = occurrences(event, color, calendarName, from, to, zone).firstOrNull()
 
+    /** Stops as soon as an occurrence in [from]..[to] satisfies [predicate]. */
+    fun firstMatching(
+        event: EventEntity,
+        color: Int,
+        calendarName: String,
+        from: LocalDate,
+        to: LocalDate,
+        zone: ZoneId = ZoneId.systemDefault(),
+        predicate: (Occurrence) -> Boolean,
+    ): Occurrence? = occurrences(event, color, calendarName, from, to, zone).firstOrNull(predicate)
+
     private fun occurrences(
         event: EventEntity,
         color: Int,

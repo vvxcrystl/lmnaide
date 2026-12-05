@@ -15,6 +15,9 @@ interface CalendarDao {
     @Query("SELECT * FROM calendars ORDER BY id")
     suspend fun getAll(): List<CalendarEntity>
 
+    @Query("SELECT * FROM calendars WHERE id = :id")
+    suspend fun get(id: Long): CalendarEntity?
+
     @Query("SELECT COUNT(*) FROM calendars")
     suspend fun count(): Int
 
@@ -35,6 +38,9 @@ interface EventDao {
 
     @Query("SELECT * FROM events")
     suspend fun getAll(): List<EventEntity>
+
+    @Query("SELECT * FROM events WHERE calendarId = :calendarId")
+    suspend fun getByCalendar(calendarId: Long): List<EventEntity>
 
     @Query("SELECT * FROM events WHERE id = :id")
     fun observe(id: Long): Flow<EventEntity?>
