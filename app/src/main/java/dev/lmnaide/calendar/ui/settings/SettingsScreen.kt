@@ -188,7 +188,7 @@ fun SettingsScreen(
                             title = "Add Clock alarms automatically",
                             value = if (automatic) "On. Alarms for high importance items go to Clock without opening lmnaide"
                             else "Off. Allow \"Display over other apps\" so alarms reach Clock without opening lmnaide",
-                            onClick = { context.startActivity(ClockAlarmController.backgroundPermissionIntent(context)) },
+                            onClick = { runCatching { context.startActivity(ClockAlarmController.backgroundPermissionIntent(context)) } },
                             chevron = true,
                         )
                     }

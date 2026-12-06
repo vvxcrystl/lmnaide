@@ -23,6 +23,9 @@ import dev.lmnaide.calendar.domain.RecurrenceExpander
 import dev.lmnaide.calendar.ui.common.Fmt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -58,6 +61,10 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
 
     /** Whether lmnaide's own screen sent the last alarm, so its resume means Clock has closed. */
     @Volatile private var sentInFront = false
+
+    /** Incremented whenever a Clock alarm is recorded as sent, so open screens refresh live. */
+    private val mutableRevisions = MutableStateFlow(0)
+    val revisions: StateFlow<Int> = mutableRevisions.asStateFlow()
 
     /** Set by MainActivity. While lmnaide is in front, [addDue] sends alarms and the background waits. */
     @Volatile var inFront = false
@@ -134,6 +141,7 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
         if (inFront || clockOpen()) return@withLock ClockBatch(0, due.size)
         val app = context.applicationContext
         val windows = app.getSystemService(WindowManager::class.java)
+            ?: return@withLock ClockBatch(0, due.size, unavailable = true)
         withContext(Dispatchers.Main.immediate) {
             val overlay = View(app)
             try {
@@ -149,6 +157,8 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
             try {
                 // The window server has to show the overlay before it counts for the launch.
                 delay(OVERLAY_SETTLE_MS)
+                // Re-check after settling: lmnaide may have come to the front or another alarm may have gone out.
+                if (inFront || clockOpen()) return@withContext ClockBatch(0, due.size)
                 context.startActivity(intent(alarm).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 sentAt = SystemClock.elapsedRealtime()
                 sentInFront = false
@@ -228,6 +238,7 @@ class ClockAlarmController(context: Context, private val repository: CalendarRep
     private fun remember(key: String, value: String) {
         val now = Instant.now().toEpochMilli()
         prefs.edit { putStringSet(key, records(key).filter { (it.substringBefore('|').toLongOrNull() ?: 0) > now }.toSet() + value) }
+        if (key == REQUESTED) mutableRevisions.value++
     }
 
     companion object {

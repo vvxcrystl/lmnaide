@@ -20,10 +20,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import dev.lmnaide.calendar.container
+import dev.lmnaide.calendar.reminders.ClockAlarmController
 import dev.lmnaide.calendar.reminders.ClockAlarmPolicy
 import dev.lmnaide.calendar.reminders.ClockAlarmStatus
 import dev.lmnaide.calendar.reminders.ClockBatch
 import dev.lmnaide.calendar.ui.EventLink
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -37,7 +39,11 @@ import kotlinx.coroutines.launch
  */
 suspend fun sendClockAlarms(context: Context, link: EventLink? = null, edited: Boolean = false, manual: Boolean = false): String? {
     val controller = context.container.clockAlarms
-    val batch = controller.addDue(context)
+    var batch = controller.addDue(context)
+    if (manual && batch.sent == 0 && batch.waiting > 0 && !batch.unavailable) {
+        delay(ClockAlarmController.CLOCK_GAP_MS)
+        batch = controller.addDue(context)
+    }
     val statuses = link?.let { controller.alarmsFor(it.eventId, it.instanceId).map { alarm -> ClockAlarmPolicy.status(alarm) } }.orEmpty()
     return clockAlarmMessage(batch, statuses, edited, manual)
 }
@@ -53,10 +59,11 @@ fun showClockAlarmMessage(context: Context, message: String) {
 /** [statuses] are the saved or viewed item's alarms; empty when there's no such item or it isn't high importance. */
 internal fun clockAlarmMessage(batch: ClockBatch, statuses: List<ClockAlarmStatus>, edited: Boolean, manual: Boolean): String? = when {
     batch.unavailable && (manual || statuses.isNotEmpty()) -> "Couldn't reach a Clock app. lmnaide's own reminders still work."
-    batch.sent > 0 -> (if (batch.waiting == 0) "Added an alarm to Clock." else "Adding ${batch.sent + batch.waiting} alarms to Clock.") +
+    batch.sent > 0 && (manual || statuses.isNotEmpty()) -> (if (batch.waiting == 0) "Added an alarm to Clock." else "Adding ${batch.sent + batch.waiting} alarms to Clock.") +
         if (edited && statuses.isNotEmpty()) " Delete any older alarms for this event in Clock." else ""
-    ClockAlarmStatus.TOO_EARLY in statuses -> "Clock gets this event's alarms a day ahead, when you open lmnaide or tap its notification."
+    ClockAlarmStatus.TOO_EARLY in statuses -> "Clock gets this event's alarms a day ahead."
     ClockAlarmStatus.UNSUPPORTED_TIME in statuses -> "Clock can't use one of this event's alarm times because of a clock change. lmnaide's own reminder still works."
+    manual && batch.waiting > 0 -> "Clock is still finishing the previous alarm. Try again in a moment."
     manual && batch.waiting == 0 && ClockAlarmStatus.READY in statuses -> "Already added to Clock. Check Clock for the alarm."
     else -> null
 }

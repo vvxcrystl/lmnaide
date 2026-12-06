@@ -64,7 +64,6 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -249,13 +248,12 @@ fun EventDetailScreen(
             }
             if (event.importance == Importance.HIGH) {
                 val now = rememberNow()
-                var sends by remember { mutableIntStateOf(0) }
-                val alarms = remember(occurrence, now, sends) { viewModel.clockAlarms(occurrence) }
+                val revisions by viewModel.clockRevisions.collectAsStateWithLifecycle()
+                val alarms = remember(occurrence, now, revisions) { viewModel.clockAlarms(occurrence) }
                 ClockAlarmRow(alarms, settings.use24Hour, today) {
                     scope.launch {
                         sendClockAlarms(context, EventLink(event.id, occurrence.instanceId), manual = true)
                             ?.let { showClockAlarmMessage(context, it) }
-                        sends++
                     }
                 }
             }

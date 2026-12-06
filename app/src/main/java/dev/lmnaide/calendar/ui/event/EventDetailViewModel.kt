@@ -43,6 +43,7 @@ class EventDetailViewModel(
     private val instanceId: Long = checkNotNull(handle["instance"])
 
     val settings = settingsRepository.settings
+    val clockRevisions: StateFlow<Int> = clockAlarms.revisions
 
     val state: StateFlow<DetailState> =
         combine(repository.observeEvent(eventId), repository.calendars) { event, calendars ->

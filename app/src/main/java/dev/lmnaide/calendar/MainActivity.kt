@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
     private val pendingLink = MutableStateFlow<EventLink?>(null)
     private val themeReveal = ThemeReveal()
     private var clockRequest: Job? = null
+    private var clockNeedsPass = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -124,16 +125,20 @@ class MainActivity : ComponentActivity() {
      */
     private fun addClockAlarms() {
         container.clockAlarms.clockClosed()
+        clockNeedsPass = true
         if (clockRequest?.isActive == true) return
         clockRequest = lifecycleScope.launch {
-            // Clock shows its own confirmation for each alarm, so opening the app adds no message.
-            var batch = container.clockAlarms.addDue(this@MainActivity)
-            // A background send may have just gone out. Try again once Clock has had its gap.
-            while (batch.sent == 0 && batch.waiting > 0 && !batch.unavailable &&
-                lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
-            ) {
-                delay(ClockAlarmController.CLOCK_GAP_MS)
-                batch = container.clockAlarms.addDue(this@MainActivity)
+            while (clockNeedsPass && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                clockNeedsPass = false
+                // Clock shows its own confirmation for each alarm, so opening the app adds no message.
+                var batch = container.clockAlarms.addDue(this@MainActivity)
+                // A background send may have just gone out. Try again once Clock has had its gap.
+                while (batch.sent == 0 && batch.waiting > 0 && !batch.unavailable &&
+                    lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)
+                ) {
+                    delay(ClockAlarmController.CLOCK_GAP_MS)
+                    batch = container.clockAlarms.addDue(this@MainActivity)
+                }
             }
             // Picks up notification access granted in Settings and clears the Clock notification.
             container.appScope.launch(Dispatchers.IO) { container.reminders.reschedule() }

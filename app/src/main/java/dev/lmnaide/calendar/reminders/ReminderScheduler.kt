@@ -130,14 +130,17 @@ class ReminderScheduler(
     private suspend fun triggersBetween(from: Long, to: Long): List<Trigger> {
         val zone = ZoneId.systemDefault()
         val firstDay = Instant.ofEpochMilli(from).atZone(zone).toLocalDate().minusDays(1)
-        // Reminders can be up to a week ahead of the event.
-        val lastDay = Instant.ofEpochMilli(to).atZone(zone).toLocalDate().plusDays(8)
+        val toDate = Instant.ofEpochMilli(to).atZone(zone).toLocalDate()
         val events = repository.getAllEvents()
         val acknowledged = acknowledged()
 
         val scheduled = events
             .filter { it.reminders.isNotEmpty() || it.importance == Importance.HIGH }
-            .flatMap { event -> RecurrenceExpander.expand(event, 0, "", firstDay, lastDay, zone) }
+            .flatMap { event ->
+                // Custom reminders can be up to a year ahead; expand far enough to catch both the reminder and its Clock setup wake-up.
+                val reach = maxOf(8L, (event.reminders.maxOrNull() ?: 0) / (24 * 60) + 2L)
+                RecurrenceExpander.expand(event, 0, "", firstDay, toDate.plusDays(reach), zone)
+            }
             .filterNot { it.completed }
             .flatMap { occurrence ->
                 val anchor = anchorMillis(occurrence, zone)
