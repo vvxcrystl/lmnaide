@@ -1,6 +1,12 @@
 package dev.lmnaide.calendar.ui.settings
 
 import android.os.Build
+import androidx.compose.runtime.remember
+import dev.lmnaide.calendar.reminders.ClockAlarmController
+import dev.lmnaide.calendar.container
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
@@ -93,7 +99,7 @@ private enum class SettingsDialog { WeekStart, Duration, Reminder, DefaultCalend
 
 /** A page of Settings. Sync only exists in the Cloud build. */
 enum class SettingsPage(val label: String, val summary: String, val icon: ImageVector) {
-    General("General", "Week start, 24-hour time, left-handed layout, new event defaults", Icons.Outlined.Tune),
+    General("General", "Week start, 24-hour time, left-handed layout, Clock alarms, new event defaults", Icons.Outlined.Tune),
     Appearance("Appearance", "Color scheme and theme", Icons.Outlined.Palette),
     Sync("Sync", "Cloud sync and public calendar details", Icons.Outlined.Cloud),
 }
@@ -169,6 +175,22 @@ fun SettingsScreen(
                         )
                         RowDivider()
                         ClickRow(title = "Manage calendars", value = "${calendars.size} calendars", onClick = onManageCalendars, chevron = true)
+                    }
+
+                    Section("Clock alarms") {
+                        val context = LocalContext.current
+                        var automatic by remember { mutableStateOf(context.container.clockAlarms.canAddInBackground(context)) }
+                        // The permission is changed in Android's Settings, so check again on return.
+                        LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
+                            automatic = context.container.clockAlarms.canAddInBackground(context)
+                        }
+                        ClickRow(
+                            title = "Add Clock alarms automatically",
+                            value = if (automatic) "On. Alarms for high importance items go to Clock without opening lmnaide"
+                            else "Off. Allow \"Display over other apps\" so alarms reach Clock without opening lmnaide",
+                            onClick = { runCatching { context.startActivity(ClockAlarmController.backgroundPermissionIntent(context)) } },
+                            chevron = true,
+                        )
                     }
 
                     Section("New events") {

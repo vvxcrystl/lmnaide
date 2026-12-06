@@ -8,7 +8,6 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.net.Uri
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
@@ -104,10 +103,21 @@ class ReminderScheduler(
 
     private suspend fun scheduleNextLocked() {
         val now = System.currentTimeMillis()
-        reconcileClockSetupNotifications(now)
+        // With "Display over other apps" allowed, due alarms go to Clock with no tap needed.
+        val clock = clockAlarms.addDueInBackground(context)
+        val automatic = clockAlarms.canAddInBackground(context)
+        reconcileClockSetupNotifications(now, asking = !automatic || clock.unavailable)
         if (!prefs.contains(KEY_LAST_RUN)) prefs.edit { putLong(KEY_LAST_RUN, now) }
         // Look ahead a few weeks; if nothing is due, wake up later to look again.
-        val next = triggersBetween(now, now + LOOKAHEAD).minOfOrNull { it.at } ?: (now + LOOKAHEAD)
+        var next = triggersBetween(now, now + LOOKAHEAD).minOfOrNull { it.at } ?: (now + LOOKAHEAD)
+        // Clock takes one alarm at a time, so come back for the next once it has closed.
+        if (clock.waiting > 0) {
+            // While lmnaide is in front, its own screen sends them instead.
+            next = if (automatic && !clock.unavailable && !clockAlarms.inFront) minOf(next, now + ClockAlarmController.CLOCK_GAP_MS + 1_000)
+            // Alarms waiting for a tap go out on their own if "Display over other apps" is allowed later.
+            else if (!automatic) minOf(next, now + CLOCK_RECHECK)
+            else next
+        }
         val pending = alarmIntent()
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarmManager.canScheduleExactAlarms()) {
             alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, pending)
@@ -120,14 +130,17 @@ class ReminderScheduler(
     private suspend fun triggersBetween(from: Long, to: Long): List<Trigger> {
         val zone = ZoneId.systemDefault()
         val firstDay = Instant.ofEpochMilli(from).atZone(zone).toLocalDate().minusDays(1)
-        // Reminders can be up to a week ahead of the event.
-        val lastDay = Instant.ofEpochMilli(to).atZone(zone).toLocalDate().plusDays(8)
+        val toDate = Instant.ofEpochMilli(to).atZone(zone).toLocalDate()
         val events = repository.getAllEvents()
         val acknowledged = acknowledged()
 
         val scheduled = events
             .filter { it.reminders.isNotEmpty() || it.importance == Importance.HIGH }
-            .flatMap { event -> RecurrenceExpander.expand(event, 0, "", firstDay, lastDay, zone) }
+            .flatMap { event ->
+                // Custom reminders can be up to a year ahead; expand far enough to catch both the reminder and its Clock setup wake-up.
+                val reach = maxOf(8L, (event.reminders.maxOrNull() ?: 0) / (24 * 60) + 2L)
+                RecurrenceExpander.expand(event, 0, "", firstDay, toDate.plusDays(reach), zone)
+            }
             .filterNot { it.completed }
             .flatMap { occurrence ->
                 val anchor = anchorMillis(occurrence, zone)
@@ -142,10 +155,9 @@ class ReminderScheduler(
                 } else {
                     emptyList()
                 }
-                val clockSetup = if (occurrence.event.importance == Importance.HIGH &&
-                    !clockAlarms.wasRequested(occurrence, zone)) {
-                    listOf(Trigger(occurrence, ClockAlarmPolicy.setupAt(occurrence, zone).toInstant().toEpochMilli(), Reason.CLOCK_SETUP))
-                } else emptyList()
+                val clockSetup = ClockAlarmPolicy.alarms(occurrence, zone)
+                    .filterNot { clockAlarms.wasRequested(it, zone) }
+                    .map { Trigger(occurrence, ClockAlarmPolicy.setupAt(it).toInstant().toEpochMilli(), Reason.CLOCK_SETUP) }
                 reminders + urgent + clockSetup
             }
 
@@ -162,51 +174,61 @@ class ReminderScheduler(
         return anchor.atZone(zone).toInstant().toEpochMilli()
     }
 
-    /** Offers a direct Activity PendingIntent: Android does not allow Clock launches in a receiver. */
-    private suspend fun reconcileClockSetupNotifications(now: Long) {
+    /**
+     * Keeps one "Add alarms to Clock" notification listing the alarms Clock can take now. It opens
+     * the app, which sends them: Android doesn't allow Clock launches from a receiver.
+     */
+    private suspend fun reconcileClockSetupNotifications(now: Long, asking: Boolean) {
         val zone = ZoneId.systemDefault()
-        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-        val ready = repository.getAllEvents()
-            .filter { it.importance == Importance.HIGH }
-            .flatMap { RecurrenceExpander.expand(it, 0, "", today, today.plusDays(2), zone) }
-            .filter { ClockAlarmPolicy.plan(it, Instant.ofEpochMilli(now), zone).status == ClockAlarmStatus.READY }
-            .filterNot { clockAlarms.wasRequested(it, zone) }
-            .associateBy { clockAlarms.fingerprint(it, zone) }
-        val previous = prefs.getStringSet(KEY_CLOCK_NOTIFICATIONS, emptySet()).orEmpty()
-        (previous - ready.keys).forEach { notifications.cancel(CLOCK_SETUP_TAG, it.hashCode()) }
-        val active = previous.intersect(ready.keys).toMutableSet()
-        if (canNotify()) {
-            ensureChannels()
-            ready.forEach { (fingerprint, occurrence) ->
-                if (clockAlarms.needsSetupPrompt(occurrence, zone)) {
-                    val at = ClockAlarmPolicy.alarmAt(occurrence, zone)
-                    val intent = MainActivity.eventIntent(context, occurrence.event.id, occurrence.instanceId)
-                        .putExtra(MainActivity.EXTRA_SET_CLOCK_ALARM, true)
-                        .setData(Uri.parse("lmnaide://clock-alarm/${occurrence.event.id}/${occurrence.instanceId}/${at.toInstant().toEpochMilli()}"))
-                    val open = PendingIntent.getActivity(context, fingerprint.hashCode(), intent,
-                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-                    val notification = NotificationCompat.Builder(context, CHANNEL_CLOCK_SETUP)
-                        .setSmallIcon(R.drawable.ic_notification)
-                        .setContentTitle("Set a Clock alarm: ${occurrence.event.title.ifBlank { "(No title)" }}")
-                        .setContentText("Tap to request an alarm at ${Fmt.time(at.toLocalTime(), settings.settings.value.use24Hour)}, 30 min before.")
-                        .setContentIntent(open)
-                        .addAction(0, "Set alarm", open)
-                        .setAutoCancel(true)
-                        .setCategory(NotificationCompat.CATEGORY_REMINDER)
-                        .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-                        .build()
-                    try {
-                        notifications.notify(CLOCK_SETUP_TAG, fingerprint.hashCode(), notification)
-                    } catch (_: SecurityException) {
-                        // Permission can be revoked between checking it and posting.
-                        return@forEach
-                    }
-                    clockAlarms.markPrompted(occurrence, zone)
-                    active += fingerprint
-                }
-            }
+        // Earlier versions posted one notification per alarm.
+        prefs.getStringSet(KEY_CLOCK_NOTIFICATIONS, null)?.let { old ->
+            old.forEach { notifications.cancel(CLOCK_SETUP_TAG, it.hashCode()) }
+            prefs.edit { remove(KEY_CLOCK_NOTIFICATIONS) }
         }
-        prefs.edit { putStringSet(KEY_CLOCK_NOTIFICATIONS, active) }
+        val pending = clockAlarms.pending(Instant.ofEpochMilli(now), zone)
+        // Sending in the background takes a few seconds per alarm. No need to ask meanwhile, unless
+        // Clock couldn't be opened.
+        if (pending.isEmpty() || !asking) {
+            notifications.cancel(CLOCK_SETUP_TAG, CLOCK_SETUP_ID)
+            return
+        }
+        val showing = context.getSystemService<NotificationManager>()!!.activeNotifications
+            .any { it.tag == CLOCK_SETUP_TAG && it.id == CLOCK_SETUP_ID }
+        // A dismissed notification comes back only when a new alarm becomes due.
+        if (!showing && pending.all { clockAlarms.wasPrompted(it, zone) }) return
+        if (!canNotify()) return
+        val use24h = settings.settings.value.use24Hour
+        val lines = pending.map { "${it.occurrence.event.title.ifBlank { "(No title)" }}, ${Fmt.time(it.at.toLocalTime(), use24h)}" }
+        // Reposting unchanged content would move it in the shade on every reschedule.
+        val content = lines.joinToString("\n")
+        if (showing && prefs.getString(KEY_CLOCK_CONTENT, null) == content) return
+        ensureChannels()
+        val open = PendingIntent.getActivity(context, CLOCK_SETUP_ID,
+            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val notification = NotificationCompat.Builder(context, CHANNEL_CLOCK_SETUP)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(if (pending.size == 1) "Add an alarm to Clock" else "Add ${pending.size} alarms to Clock")
+            .setContentText(if (lines.size == 1) lines[0] else "${lines[0]}, and ${lines.size - 1} more")
+            .setStyle(NotificationCompat.InboxStyle().also { style -> lines.forEach(style::addLine) })
+            .setContentIntent(open)
+            .addAction(0, "Add to Clock", open)
+            .addAction(0, "Add automatically", PendingIntent.getActivity(context, CLOCK_SETUP_ID + 1,
+                ClockAlarmController.backgroundPermissionIntent(context).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        try {
+            notifications.notify(CLOCK_SETUP_TAG, CLOCK_SETUP_ID, notification)
+        } catch (_: SecurityException) {
+            // Permission can be revoked between checking it and posting.
+            return
+        }
+        pending.forEach { clockAlarms.markPrompted(it, zone) }
+        prefs.edit { putString(KEY_CLOCK_CONTENT, content) }
     }
 
     private fun occurrenceOf(event: EventEntity, instanceId: Long, zone: ZoneId): Occurrence? {
@@ -308,7 +330,7 @@ class ReminderScheduler(
         manager.createNotificationChannels(
             listOf(
                 NotificationChannel(CHANNEL_CLOCK_SETUP, "Clock alarm setup", NotificationManager.IMPORTANCE_DEFAULT).apply {
-                    description = "Offers to set a Clock alarm 30 minutes before high-importance items"
+                    description = "Asks to add the next day's high-importance alarms to Clock"
                 },
                 NotificationChannel(CHANNEL_LOW, "Low importance", NotificationManager.IMPORTANCE_LOW).apply {
                     description = "Quiet reminders that wait in the notification shade"
@@ -363,12 +385,15 @@ class ReminderScheduler(
         const val KEY_ACKNOWLEDGED = "acknowledged"
         const val KEY_SNOOZES = "snoozes"
         const val KEY_CLOCK_NOTIFICATIONS = "clock_setup_notifications"
+        const val KEY_CLOCK_CONTENT = "clock_setup_content"
         const val CHANNEL_CLOCK_SETUP = "clock_setup"
         const val CLOCK_SETUP_TAG = "clock_setup"
+        const val CLOCK_SETUP_ID = 1
         const val SNOOZE_MINUTES = 10
         const val NAG_INTERVAL_MINUTES = 5L
         const val NAG_COUNT = 3
         val LOOKAHEAD = TimeUnit.DAYS.toMillis(21)
+        val CLOCK_RECHECK = TimeUnit.MINUTES.toMillis(15)
         val ALL_DAY_TIME: LocalTime = ClockAlarmPolicy.ALL_DAY_TIME
         val URGENT_VIBRATION = longArrayOf(0, 600, 200, 600, 200, 600)
     }
