@@ -2683,7 +2683,7 @@ input.time-field.on {
   flex: none;
 }
 
-/* A compact origin label on API-created events. */
+/* A compact origin label on an API-created event's detail page. */
 .api-origin-tag {
   display: inline-flex;
   align-items: center;
@@ -2709,12 +2709,6 @@ button.api-origin-tag { cursor: pointer; }
 }
 button.api-origin-tag:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
 .detail-head .api-origin-tag { margin-block: 4px; align-self: flex-start; }
-.bar .api-origin-tag, .timed-chip .api-origin-tag, .block .api-origin-tag {
-  min-height: 0;
-  padding: 0 3px;
-  font-size: 9px;
-  line-height: 12px;
-}
 .token-create {
   display: flex;
   gap: 8px;
