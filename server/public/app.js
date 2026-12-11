@@ -544,13 +544,13 @@ function invalidateSession() {
   busy = false;
   return sessionGeneration;
 }
-async function api(path, body, authToken = token) {
+async function api(path, body, authToken = token, method = body ? "POST" : "GET") {
   const generation = sessionGeneration;
   const requestToken = authToken;
   let res, data;
   try {
     res = await fetch("/api/v1/" + path, {
-      method: body ? "POST" : "GET",
+      method,
       headers: {
         "Content-Type": "application/json",
         ...(requestToken ? { Authorization: "Bearer " + requestToken } : {}),
@@ -3175,6 +3175,146 @@ async function openShare(o) {
     if (!e.stale) snackbar(e.message);
   }
 }
+async function openApiTokens(createdToken = null) {
+  const generation = sessionGeneration;
+  try {
+    const res = await api("tokens");
+    if (generation === sessionGeneration) showApiTokens(res.tokens || [], createdToken);
+  } catch (e) {
+    if (!e.stale) snackbar(e.message);
+  }
+}
+function showApiTokens(tokens, createdToken = null) {
+  const formatTokenDate = (ms) =>
+    new Date(ms).toLocaleDateString(undefined, { dateStyle: "medium" });
+  const nameInput = h("input", {
+    type: "text",
+    maxlength: 100,
+    placeholder: "Calendar MCP",
+    "aria-label": "Token name",
+  });
+  let working = false;
+  const createdInput =
+    createdToken &&
+    h("input", {
+      value: createdToken.token,
+      readonly: true,
+      "aria-label": "New API token",
+      onclick: (e) => e.target.select(),
+    });
+  const createRow = h(
+    "form",
+    {
+      class: "token-create",
+      onsubmit: async (e) => {
+        e.preventDefault();
+        if (working) return;
+        const name = nameInput.value.trim();
+        if (!name) {
+          snackbar("Enter a name for the token.");
+          nameInput.focus();
+          return;
+        }
+        working = true;
+        try {
+          const created = await api("tokens", { name });
+          const next = [
+            { id: created.id, name: created.name, created: created.created, lastUsed: created.lastUsed },
+            ...tokens,
+          ];
+          showApiTokens(next, created);
+          snackbar("API token created");
+        } catch (err) {
+          if (!err.stale) snackbar(err.message);
+        } finally {
+          working = false;
+        }
+      },
+    },
+    h("label", { class: "field" }, h("span", { text: "Token name" }), nameInput),
+    h("button", { type: "submit", class: "filled", text: "Create token" }),
+  );
+  const tokenRows = tokens.length
+    ? h(
+        "div",
+        { class: "token-list" },
+        ...tokens.map((t) => {
+          const meta =
+            "Created " +
+            formatTokenDate(t.created) +
+            ", " +
+            (t.lastUsed ? "last used " + formatTokenDate(t.lastUsed) : "never used");
+          return h(
+            "div",
+            { class: "token-row" },
+            h(
+              "div",
+              { class: "token-meta" },
+              h("span", { class: "body-large", text: t.name }),
+              h("span", { class: "body-small variant", text: meta }),
+            ),
+            textButton("Revoke", async () => {
+              if (working) return;
+              working = true;
+              try {
+                await api("tokens/" + encodeURIComponent(t.id), null, token, "DELETE");
+                showApiTokens(tokens.filter((item) => item.id !== t.id));
+                snackbar("API token revoked");
+              } catch (err) {
+                if (!err.stale) snackbar(err.message);
+              } finally {
+                working = false;
+              }
+            }),
+          );
+        }),
+      )
+    : h("p", { class: "body-small variant", text: "No API tokens yet" });
+  showAlert(
+    "API tokens",
+    [
+      h("p", {
+        text: "Tokens let scripts and tools read and update your calendars without your password.",
+      }),
+      createdToken &&
+        h(
+          "div",
+          { class: "token-created" },
+          h(
+            "label",
+            { class: "field" },
+            h("span", { text: createdToken.name }),
+            createdInput,
+          ),
+          h(
+            "div",
+            { class: "token-created-actions" },
+            h("p", {
+              class: "body-small variant",
+              text: "Copy this token now. It will not be shown again.",
+            }),
+            h("button", {
+              type: "button",
+              class: "outlined",
+              text: "Copy",
+              onclick: async () => {
+                try {
+                  await navigator.clipboard.writeText(createdToken.token);
+                  snackbar("Token copied");
+                } catch {
+                  createdInput.select();
+                  snackbar("Select and copy the token");
+                }
+              },
+            }),
+          ),
+        ),
+      createRow,
+      tokenRows,
+    ],
+    (finish) => [textButton("Done", () => finish())],
+  );
+}
 async function openPublic() {
   const generation = sessionGeneration;
   try {
@@ -4536,6 +4676,10 @@ function renderSettings({ statusOnly = false } = {}) {
             },
           }),
         )),
+      ),
+      h("p", { class: "settings-label label-large", text: "API" }),
+      h("div", { class: "group" },
+        setting("API tokens", "Create tokens for scripts and tools", () => openApiTokens()),
       ),
       h("p", { class: "settings-label label-large", text: "Appearance" }),
       themePicker(),

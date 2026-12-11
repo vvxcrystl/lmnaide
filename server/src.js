@@ -296,6 +296,8 @@ export function createApp({
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;
     CREATE TABLE IF NOT EXISTS users(id TEXT PRIMARY KEY,email TEXT UNIQUE NOT NULL,password TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS sessions(token TEXT PRIMARY KEY,userId TEXT NOT NULL REFERENCES users(id),expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS api_tokens(id TEXT PRIMARY KEY,userId TEXT NOT NULL REFERENCES users(id),name TEXT NOT NULL,tokenHash TEXT UNIQUE NOT NULL,created INTEGER NOT NULL,lastUsed INTEGER);
+    CREATE INDEX IF NOT EXISTS api_tokens_user ON api_tokens(userId,created DESC);
     CREATE TABLE IF NOT EXISTS records(userId TEXT NOT NULL REFERENCES users(id),kind TEXT NOT NULL,id TEXT NOT NULL,version INTEGER NOT NULL,deleted INTEGER NOT NULL,data TEXT,PRIMARY KEY(userId,kind,id));
     CREATE INDEX IF NOT EXISTS record_changes ON records(userId,version);
     CREATE TABLE IF NOT EXISTS history(id TEXT PRIMARY KEY,userId TEXT NOT NULL,kind TEXT NOT NULL,recordId TEXT NOT NULL,data TEXT,deleted INTEGER NOT NULL,created INTEGER NOT NULL,reason TEXT NOT NULL);
@@ -903,13 +905,80 @@ export function createApp({
         return send(200, startSession(user));
       }
       const token = req.headers.authorization?.replace(/^Bearer /, "");
+      const tokenHash = token && hash(token);
       const session =
-        token &&
+        tokenHash &&
         db
           .prepare("SELECT * FROM sessions WHERE token=? AND expires>?")
-          .get(hash(token), Date.now());
-      if (!session) fail(401, "Session expired. Sign in again.");
-      const userId = session.userId;
+          .get(tokenHash, Date.now());
+      const apiToken =
+        !session &&
+        tokenHash &&
+        db
+          .prepare("SELECT id,userId,lastUsed FROM api_tokens WHERE tokenHash=?")
+          .get(tokenHash);
+      if (!session && !apiToken) fail(401, "Session expired. Sign in again.");
+      const userId = session ? session.userId : apiToken.userId;
+      const isApiToken = !session;
+      const tokenRoute = path.match(/^\/api\/v1\/tokens(?:\/([^/]+))?$/);
+      const allowedForApiToken =
+        path === "/api/v1/sync" ||
+        (req.method === "GET" && path === "/api/v1/history") ||
+        /^\/api\/v1\/(calendars|events)(?:\/[^/]+)?$/.test(path);
+      if (isApiToken && !allowedForApiToken)
+        fail(403, "API tokens can only access calendar data.");
+      if (isApiToken) {
+        const now = Date.now();
+        if (!apiToken.lastUsed || now - apiToken.lastUsed >= 60000) {
+          db.prepare("UPDATE api_tokens SET lastUsed=? WHERE id=?").run(
+            now,
+            apiToken.id,
+          );
+        }
+      }
+      if (tokenRoute) {
+        let tokenId;
+        try { tokenId = tokenRoute[1] && decodeURIComponent(tokenRoute[1]); }
+        catch { fail(400, "Invalid token ID"); }
+        if (req.method === "GET" && !tokenId) {
+          return send(200, {
+            tokens: db
+              .prepare(
+                "SELECT id,name,created,lastUsed FROM api_tokens WHERE userId=? ORDER BY created DESC",
+              )
+              .all(userId),
+          });
+        }
+        if (req.method === "POST" && !tokenId) {
+          takeLimit(`tokens:${userId}`, 30);
+          const b = await body();
+          if (!b || typeof b !== "object" || Array.isArray(b))
+            fail(400, "Invalid request");
+          const name = typeof b.name === "string" ? b.name.trim() : "";
+          if (!name) fail(400, "Enter a name for the token.");
+          if (name.length > 100) fail(400, "Token name is too long.");
+          const count = db
+            .prepare("SELECT COUNT(*) AS n FROM api_tokens WHERE userId=?")
+            .get(userId).n;
+          if (count >= 50)
+            fail(409, "Remove an unused token before creating another.");
+          const id = randomUUID();
+          const raw = "lmn_" + randomToken();
+          const created = Date.now();
+          db.prepare(
+            "INSERT INTO api_tokens(id,userId,name,tokenHash,created,lastUsed) VALUES(?,?,?,?,?,NULL)",
+          ).run(id, userId, name, hash(raw), created);
+          return send(201, { id, name, token: raw, created, lastUsed: null });
+        }
+        if (req.method === "DELETE" && tokenId) {
+          const result = db
+            .prepare("DELETE FROM api_tokens WHERE id=? AND userId=?")
+            .run(tokenId, userId);
+          if (!result.changes) fail(404, "Token not found.");
+          return send(200, { ok: true });
+        }
+        fail(405, "Use GET, POST or DELETE for API tokens.");
+      }
       // Starts "Connect <OIDC_NAME> account". The client opens
       // /api/v1/oidc/start with this intent, so the bearer token never
       // goes into a URL.
