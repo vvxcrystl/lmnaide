@@ -118,7 +118,7 @@ curl -X PATCH "$CALENDAR_URL/api/v1/events/meeting-2026-10-22" \
 
 ### Event origin
 
-Events created with `POST /api/v1/events` receive server-owned `data.createdProgrammatically: true`. The browser and Android show a small **API** tag. Pressing the tag displays "This event was added programmatically through the calendar API."
+Events created with `POST /api/v1/events` receive server-owned `data.createdProgrammatically: true`. The browser and Android show a small **API** tag on the event's detail page. Calendar views leave it out so titles keep their space. Pressing the tag displays "This event was added programmatically through the calendar API."
 
 Edits from the API or device sync preserve the tag. API updates to events originally created in the app do not add it. Supplying or clearing the field in a request cannot change an event's recorded origin.
 
