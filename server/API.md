@@ -4,11 +4,23 @@ The calendar API operates on the signed-in account's calendars, events, and task
 
 ## Authentication
 
-`POST /api/v1/login` accepts `{"email":"you@example.com","password":"your password"}` and returns a `token`. Every calendar API request requires `Authorization: Bearer TOKEN`. A missing, expired, or revoked token returns `401`.
+Every calendar API request requires `Authorization: Bearer TOKEN`. A missing, expired, or revoked token returns `401`.
 
-On a server that signs in with CrystlCloud, the default, accounts created through CrystlCloud have no password, so scripts can't use `/api/v1/login` for them. `GET /api/v1/config` reports `passwordLogin`, `registration` and `oidc` (`null`, or `{"name": "CrystlCloud"}`).
+### API tokens
 
-Tokens last 90 days. A script can sign in separately to obtain its own session. `POST /api/v1/logout` with that token revokes that session. Production requests use the server's HTTPS address.
+Create an API token in Settings → API tokens in the web app, or with a signed-in session:
+
+| Method | Path | Result |
+| --- | --- | --- |
+| `GET` | `/api/v1/tokens` | Lists active tokens (`id`, `name`, `created`, `lastUsed`) |
+| `POST` | `/api/v1/tokens` | Creates a token (`{"name":"Calendar MCP"}`), returns `token` once (`201`) |
+| `DELETE` | `/api/v1/tokens/{id}` | Revokes a token (`200`) |
+
+API tokens work for both CrystlCloud and local accounts and remain valid until revoked. They are scoped to calendar data (`/api/v1/calendars`, `/api/v1/events`, `/api/v1/sync`, `/api/v1/history`) and cannot manage tokens, profile settings, or public/share links (`403`).
+
+### Session tokens
+
+`POST /api/v1/login` accepts `{"email":"you@example.com","password":"your password"}` and returns a 90-day session `token`. On a server that signs in with CrystlCloud, the default, accounts created through CrystlCloud have no password, so use an API token instead. `GET /api/v1/config` reports `passwordLogin`, `registration` and `oidc` (`null`, or `{"name": "CrystlCloud"}`). `POST /api/v1/logout` with a session token revokes that session. Production requests use the server's HTTPS address.
 
 ## Resources
 
