@@ -11,7 +11,7 @@ import {
 import { parse as parseSmart, looksLikeTask, matchCalendar } from "./smart.js";
 import { defaultRecords } from "./holidays.js";
 import { publicCalendarRecords } from "./public.js";
-import { createCalendarActions } from "./calendar-actions.js";
+import { createCalendarActions, createSubscribeActions } from "./calendar-actions.js";
 
 const $ = (id) => document.getElementById(id);
 const DAY = 86400000;
@@ -3135,10 +3135,8 @@ function renderDetail() {
     const copyId = crypto.randomUUID();
     const webUrl = new URL("/", location.origin);
     webUrl.searchParams.set("addCopy", copyId);
-    let signedIn = false;
-    try { signedIn = !!sessionStorage.getItem("token"); } catch {}
     detailCalendarActions = createCalendarActions({
-      event, webUrl: webUrl.href, signedIn,
+      event, webUrl: webUrl.href,
       beforeImport: () => sessionStorage.setItem("lmnaide.copy:" + copyId, JSON.stringify({ event })),
       onError: () => snackbar("Unable to prepare a copy. Try downloading the calendar file instead."),
     });
@@ -5628,6 +5626,8 @@ function setupPublicCalendar() {
   $("drawer").prepend(info);
   const refreshButton = iconButton(I.repeat, "Refresh calendar", () => loadPublicCalendar(), { id: "public-refresh" });
   $("calendar").querySelector(".topbar").append(refreshButton);
+  const feedUrl = new URL("/api/v1/public/" + publicToken + "/calendar.ics", location.origin).href;
+  $("drawer").append(createSubscribeActions(feedUrl).element);
   $("drawer").append(h("p", { class: "public-note body-small variant",
     text: "Private events appear as busy. Times are shown in " + Intl.DateTimeFormat().resolvedOptions().timeZone + ".",
   }));

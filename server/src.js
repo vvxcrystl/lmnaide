@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { mkdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve, sep, extname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { toICalendar } from "./public/calendar-export.js";
+import { toICalendar, toICalendarFeed } from "./public/calendar-export.js";
 import { createOidcClient, oidcConfig, randomToken, s256 } from "./oidc.js";
 const scrypt = promisify(scryptCallback);
 const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -590,7 +590,9 @@ export function createApp({
       if (req.method === "GET" && path === "/health")
         return send(200, { ok: true, version: "0.1.0" });
       if (req.method === "GET" && path.startsWith("/api/v1/public/")) {
-        const token = path.slice("/api/v1/public/".length);
+        const feed = path.endsWith("/calendar.ics");
+        const token = path.slice("/api/v1/public/".length,
+          feed ? -"/calendar.ics".length : undefined);
         const owner = /^[a-f0-9]{64}$/.test(token) && db.prepare(
           "SELECT u.id,u.username FROM public_calendars p JOIN users u ON u.id=p.userId WHERE p.token=?",
         ).get(token);
@@ -599,8 +601,8 @@ export function createApp({
           "SELECT id,data FROM records WHERE userId=? AND kind='calendar' AND deleted=0",
         ).all(owner.id).map((r) => [r.id, JSON.parse(r.data)]));
         const name = owner.username || "User";
-        const events = db.prepare(
-          "SELECT data FROM records WHERE userId=? AND kind='event' AND deleted=0 ORDER BY version",
+        const entries = db.prepare(
+          "SELECT id,data FROM records WHERE userId=? AND kind='event' AND deleted=0 ORDER BY version",
         ).all(owner.id).flatMap((row) => {
           const e = JSON.parse(row.data);
           const calendar = calendars.get(e.calendarId);
@@ -609,12 +611,23 @@ export function createApp({
           const timing = Object.fromEntries([
             "start", "end", "allDay", "recurrence", "recurrenceUntil", "exceptions",
           ].map((key) => [key, e[key]]));
-          return [{ ...timing, ...(calendar.publicDetails === true ? {
+          return [{ id: row.id, event: { ...timing, ...(calendar.publicDetails === true ? {
             title: e.title, description: e.description, location: e.location,
             calendar: calendar.name, color: e.color ?? calendar.color, kind: e.kind,
-          } : { title: name + " is busy" }) }];
+          } : { title: name + " is busy" }) } }];
         });
-        return send(200, { name, events });
+        if (feed) {
+          res.writeHead(200, {
+            "Content-Type": "text/calendar; charset=utf-8",
+            "Content-Disposition": 'attachment; filename="calendar.ics"',
+            "Cache-Control": "no-store",
+          });
+          // UIDs stay stable across refreshes without exposing record IDs.
+          return res.end(toICalendarFeed(name + "'s calendar", entries.map(({ id, event }) => ({
+            event, uid: hash(token + ":" + id) + "@lmnaide",
+          }))));
+        }
+        return send(200, { name, events: entries.map((entry) => entry.event) });
       }
       if (req.method === "GET" && path.startsWith("/api/v1/shared/")) {
         const download = path.endsWith("/event.ics");
