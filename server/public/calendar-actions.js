@@ -9,8 +9,8 @@ export function createCalendarActions({ event, webUrl, downloadUrl, beforeImport
   ], { type: "text/calendar;charset=utf-8" }));
   downloadUrl ??= fileUrl;
   const template = document.createElement("template");
-  template.innerHTML = `<section id="calendar-actions" class="shared-section" aria-label="Add to your calendar">
-        <div id="calendar-split" class="calendar-split">
+  template.innerHTML = `<section class="shared-section" aria-label="Add to your calendar">
+        <div class="calendar-split">
           <a id="add-calendar-default" class="calendar-primary" target="_blank" rel="noopener noreferrer">
             ${googleMark}
             <span>Add to Google Calendar</span>

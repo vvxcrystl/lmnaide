@@ -2408,7 +2408,7 @@ $("view").addEventListener(
 addEventListener("keydown", (e) => {
   if (
     (!token && !publicToken) ||
-    document.querySelector("dialog[open]") ||
+    document.querySelector("dialog[open], .calendar-menu:popover-open") ||
     e.target.closest?.("input, textarea")
   )
     return;
@@ -5627,7 +5627,10 @@ function setupPublicCalendar() {
   const refreshButton = iconButton(I.repeat, "Refresh calendar", () => loadPublicCalendar(), { id: "public-refresh" });
   $("calendar").querySelector(".topbar").append(refreshButton);
   const feedUrl = new URL("/api/v1/public/" + publicToken + "/calendar.ics", location.origin).href;
-  $("drawer").append(createSubscribeActions(feedUrl).element);
+  const subscribe = createSubscribeActions(feedUrl).element;
+  subscribe.id = "public-subscribe";
+  subscribe.hidden = true;
+  $("drawer").append(subscribe);
   $("drawer").append(h("p", { class: "public-note body-small variant",
     text: "Private events appear as busy. Times are shown in " + Intl.DateTimeFormat().resolvedOptions().timeZone + ".",
   }));
@@ -5649,12 +5652,14 @@ async function loadPublicCalendar() {
       publicSnapshot = snapshot;
     }
     publicMessage = "";
+    $("public-subscribe").hidden = false;
     $("public-name").textContent = data.name + "'s calendar";
     document.title = data.name + "'s calendar · Public";
   } catch (error) {
     records = [];
     publicSnapshot = null;
     publicMessage = error.message;
+    $("public-subscribe").hidden = true;
     $("public-name").textContent = "Calendar unavailable";
     document.title = "Calendar unavailable";
     for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
