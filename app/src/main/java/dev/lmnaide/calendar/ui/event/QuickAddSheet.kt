@@ -7,6 +7,12 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -356,26 +362,74 @@ private fun PopUpMenu(expanded: Boolean, onDismiss: () -> Unit, alignEnd: Boolea
 private const val IMPORTANCE_UNSET = -2
 private const val IMPORTANCE_NONE = -1
 
-/** A compact chip on the calendar row showing the importance, with a menu to change it. */
+private val ImportanceOptions = listOf<Importance?>(null) + Importance.entries
+
+/**
+ * A compact chip on the calendar row showing the importance. Tapping opens a menu, and sliding it
+ * sideways steps through the levels like the editor's carousel: toward the start for higher.
+ */
 @Composable
 private fun ImportanceMenu(importance: Importance?, onPick: (Importance?) -> Unit) {
     var menuOpen by remember { mutableStateOf(false) }
+    val currentImportance by rememberUpdatedState(importance)
+    val currentOnPick by rememberUpdatedState(onPick)
+    val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val stepPx = with(LocalDensity.current) { 32.dp.toPx() }
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .clip(CircleShape)
+                // Only claims horizontal drags, so a vertical drag still moves the sheet, and a drag
+                // cancels the tap below it.
+                .pointerInput(rtl, stepPx) {
+                    var index = 0
+                    var travel = 0f
+                    detectHorizontalDragGestures(
+                        onDragStart = {
+                            index = ImportanceOptions.indexOf(currentImportance)
+                            travel = 0f
+                        },
+                    ) { change, dx ->
+                        change.consume()
+                        travel += if (rtl) dx else -dx
+                        val steps = (travel / stepPx).toInt()
+                        if (steps != 0) {
+                            travel -= steps * stepPx
+                            val next = (index + steps).coerceIn(0, ImportanceOptions.lastIndex)
+                            if (next != index) {
+                                index = next
+                                currentOnPick(ImportanceOptions[next])
+                            }
+                        }
+                    }
+                }
                 .clickable(onClickLabel = "Change importance") { menuOpen = true }
                 .padding(start = 10.dp, top = 6.dp, bottom = 6.dp, end = 2.dp),
         ) {
-            if (importance != null) ColorDot(Color(importance.argb), size = 10.dp)
-            else Icon(Icons.Outlined.Flag, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(Modifier.size(6.dp))
-            Text(importance?.label ?: "No priority", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // A higher level slides in from the end, the way the carousel brings it to the middle.
+            AnimatedContent(
+                targetState = importance,
+                transitionSpec = {
+                    val forward = ImportanceOptions.indexOf(targetState) > ImportanceOptions.indexOf(initialState)
+                    val sign = if (forward != rtl) 1 else -1
+                    (slideInHorizontally(Motion.move()) { sign * it / 2 } + fadeIn(Motion.enter())) togetherWith
+                        (slideOutHorizontally(Motion.move()) { -sign * it / 2 } + fadeOut(Motion.exit())) using
+                        SizeTransform(clip = false)
+                },
+                label = "importance",
+            ) { shown ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (shown != null) ColorDot(Color(shown.argb), size = 10.dp)
+                    else Icon(Icons.Outlined.Flag, contentDescription = null, modifier = Modifier.size(16.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Spacer(Modifier.size(6.dp))
+                    Text(shown?.label ?: "No priority", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
             Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         PopUpMenu(expanded = menuOpen, onDismiss = { menuOpen = false }) {
-            (listOf<Importance?>(null) + Importance.entries).forEach { option ->
+            ImportanceOptions.forEach { option ->
                 DropdownMenuItem(
                     text = { Text(option?.label ?: "None") },
                     leadingIcon = { if (option != null) ColorDot(Color(option.argb), size = 14.dp) else Icon(Icons.Outlined.Flag, contentDescription = null) },

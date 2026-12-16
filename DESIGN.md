@@ -160,6 +160,7 @@ The FAB sits bottom right. Settings → General → Left-handed moves it to bott
 A modal bottom sheet with one large headlineSmall input ("What, and when?" / "What needs doing, and by when?"):
 - **Event / Task chips** at the top right. The wording picks one ("by Friday" means a task) until you tap a chip.
 - **A live preview** below the input: the title, when, repeat, and which calendar it will go into and why. With no input, scrollable example chips appear instead. If the input can't be understood, a muted row says what's missing.
+- **Importance chip** at the end of the calendar row. Tap it for a menu, or slide it sideways to step through None, Low, Medium and High like the editor's carousel. Sliding toward the start raises the level.
 - **Actions:** "More options" (text button) on the left, "Save" (filled) on the right. The keyboard's Done key also saves.
 - **Left-handed** swaps the sides: the chips and Save move to the left, and More options moves to the right.
 
