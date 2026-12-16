@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Circle
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
@@ -341,6 +342,86 @@ fun EventCard(
             }
         }
         occurrence.event.importance?.let { ImportanceDot(it, content, Modifier.padding(start = 8.dp), size = 12.dp) }
+    }
+}
+
+/** A compact single-line slice for a High-importance task in Schedule view. */
+@Composable
+fun CompactTaskSlice(
+    occurrence: Occurrence,
+    timeLabel: String?,
+    now: LocalDateTime,
+    onClick: () -> Unit,
+    onToggleTask: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val (targetBackground, targetContent) = chipColors(occurrence, now)
+    val background by animateColorAsState(targetBackground, Motion.move(), label = "task slice background")
+    val content by animateColorAsState(targetContent, Motion.move(), label = "task slice content")
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(background)
+            .clickable(onClick = onClick)
+            .padding(start = 4.dp, end = 12.dp, top = 2.dp, bottom = 2.dp),
+    ) {
+        val haptics = LocalHapticFeedback.current
+        IconButton(
+            onClick = {
+                haptics.performHapticFeedback(if (occurrence.completed) HapticFeedbackType.ToggleOff else HapticFeedbackType.Confirm)
+                onToggleTask?.invoke()
+            },
+            enabled = onToggleTask != null,
+            modifier = Modifier.size(36.dp),
+        ) {
+            AnimatedTaskCheck(occurrence.completed, content, size = 20.dp)
+        }
+        val label = if (timeLabel != null) "${occurrence.titleText()} · $timeLabel" else occurrence.titleText()
+        Text(
+            label,
+            style = MaterialTheme.typography.titleSmall,
+            color = content,
+            textDecoration = occurrence.titleDecoration(),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        occurrence.event.importance?.let { ImportanceDot(it, content, Modifier.padding(start = 8.dp), size = 10.dp) }
+    }
+}
+
+/** A compact single-line summary slice for a day's non-high pending tasks in Schedule view. */
+@Composable
+fun PendingTasksSlice(
+    count: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+    ) {
+        Icon(
+            Icons.Outlined.TaskAlt,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            if (count == 1) "1 pending task" else "$count pending tasks",
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }
 

@@ -41,11 +41,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dev.lmnaide.calendar.data.Importance
 import dev.lmnaide.calendar.domain.EventIndex
 import dev.lmnaide.calendar.domain.Occurrence
+import dev.lmnaide.calendar.ui.common.CompactTaskSlice
 import dev.lmnaide.calendar.ui.common.DayNumber
 import dev.lmnaide.calendar.ui.common.EventCard
 import dev.lmnaide.calendar.ui.common.Fmt
+import dev.lmnaide.calendar.ui.common.PendingTasksSlice
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -86,6 +89,7 @@ fun ScheduleView(
     onVisibleRange: (ClosedRange<LocalDate>) -> Unit,
     onOpenEvent: (Occurrence) -> Unit,
     onOpenDay: (LocalDate) -> Unit,
+    onOpenTasks: () -> Unit,
     onToggleTask: (Occurrence) -> Unit,
 ) {
     // The list only rebuilds when a jump lands outside the dates it has loaded. Otherwise, as when
@@ -103,7 +107,7 @@ fun ScheduleView(
                 list.shown = range.start
                 onVisibleRange(range)
             },
-            onOpenEvent, onOpenDay, onToggleTask,
+            onOpenEvent, onOpenDay, onOpenTasks, onToggleTask,
         )
     }
 }
@@ -137,6 +141,7 @@ private fun ScheduleList(
     onVisibleRange: (ClosedRange<LocalDate>) -> Unit,
     onOpenEvent: (Occurrence) -> Unit,
     onOpenDay: (LocalDate) -> Unit,
+    onOpenTasks: () -> Unit,
     onToggleTask: (Occurrence) -> Unit,
 ) {
     val today = now.toLocalDate()
@@ -221,6 +226,7 @@ private fun ScheduleList(
                     now,
                     onOpenEvent,
                     onOpenDay,
+                    onOpenTasks,
                     onToggleTask,
                 )
             }
@@ -312,6 +318,7 @@ private fun DayRow(
     now: LocalDateTime,
     onOpenEvent: (Occurrence) -> Unit,
     onOpenDay: (LocalDate) -> Unit,
+    onOpenTasks: () -> Unit,
     onToggleTask: (Occurrence) -> Unit,
 ) {
     val isToday = row.date == today
@@ -347,7 +354,10 @@ private fun DayRow(
                 .padding(start = 8.dp, top = 2.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            if (row.occurrences.isEmpty()) {
+            val (tasks, events) = row.occurrences.partition { it.isTask }
+            val openTasks = tasks.filter { !it.completed }
+            val (highTasks, otherOpenTasks) = openTasks.partition { it.event.importance == Importance.HIGH }
+            if (highTasks.isEmpty() && otherOpenTasks.isEmpty() && events.isEmpty()) {
                 Text(
                     if (isToday) "Nothing planned today" else "Nothing planned",
                     style = MaterialTheme.typography.bodyMedium,
@@ -355,12 +365,25 @@ private fun DayRow(
                     modifier = Modifier.padding(top = 14.dp, start = 4.dp),
                 )
             }
-            val nowAt = if (isToday) nowLineIndex(row.occurrences, now) else -1
-            row.occurrences.forEachIndexed { i, occurrence ->
+            highTasks.forEach { task ->
+                val timeLabel = if (task.allDay) null else Fmt.time(task.start.toLocalTime(), use24h)
+                key(task.key) {
+                    CompactTaskSlice(
+                        occurrence = task,
+                        timeLabel = timeLabel,
+                        now = now,
+                        onClick = { onOpenEvent(task) },
+                        onToggleTask = { onToggleTask(task) },
+                    )
+                }
+            }
+            if (otherOpenTasks.isNotEmpty()) {
+                PendingTasksSlice(count = otherOpenTasks.size, onClick = onOpenTasks)
+            }
+            val nowAt = if (isToday) nowLineIndex(events, now) else -1
+            events.forEachIndexed { i, occurrence ->
                 if (i == nowAt) NowLine()
                 val time = when {
-                    occurrence.isTask && occurrence.allDay -> "Task"
-                    occurrence.isTask -> "Task, due ${Fmt.time(occurrence.start.toLocalTime(), use24h)}"
                     occurrence.allDay -> "All day"
                     occurrence.startDate == occurrence.lastDate -> Fmt.occurrenceTime(occurrence, use24h)
                     row.date == occurrence.startDate -> "From ${Fmt.time(occurrence.start.toLocalTime(), use24h)}"
@@ -379,7 +402,7 @@ private fun DayRow(
                     )
                 }
             }
-            if (nowAt == row.occurrences.size) NowLine()
+            if (nowAt == events.size) NowLine()
         }
     }
 }

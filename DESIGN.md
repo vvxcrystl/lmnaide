@@ -138,7 +138,7 @@ Chips are solid fills in the event's color with contrasting text, like Google's.
 |---|---|---|
 | `GridEventBlock` | Hour grid | Title (up to 4 lines when there's room), time when the block is at least 40dp tall (56dp compact) |
 | `EventBar` | All-day lanes, month grid | One clipped line |
-| `EventCard` | Schedule, search | Title, time, location on its own line, importance pill on the right |
+| `EventCard` | Schedule, search | Title, time, location on its own line, importance pill on the right. In Schedule, open High-importance tasks use a compact single-line slice (`CompactTaskSlice`) and other open tasks collapse into one `"N pending tasks"` slice (`PendingTasksSlice`) that opens Tasks |
 
 Tasks add a **check circle** in front of the title: an outline when open, filled when done. Done tasks are struck through and faded. Importance shows as a **9dp dot ringed in the chip's text color** after the title on blocks and bars (so it stays visible on a same-colored chip and isn't mistaken for a check circle), and as a **labeled pill** on cards and the event page.
 

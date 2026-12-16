@@ -333,6 +333,11 @@ fun MainScreen(
                                     onVisibleRange = onVisibleRange,
                                     onOpenEvent = openEvent,
                                     onOpenDay = openDay,
+                                    onOpenTasks = {
+                                        returnView = settings.view
+                                        pickerOpen = false
+                                        viewModel.setView(CalendarView.TASKS)
+                                    },
                                     onToggleTask = { viewModel.setTaskCompleted(it, !it.completed) },
                                 )
                                 CalendarView.TASKS -> TasksView(
