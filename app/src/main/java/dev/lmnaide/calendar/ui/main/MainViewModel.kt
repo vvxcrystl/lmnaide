@@ -60,12 +60,12 @@ class MainViewModel(
     }
 
     /** Moves an occurrence to [start] and reports the moved event, or null if it no longer exists. */
-    fun moveEvent(occurrence: Occurrence, start: LocalDateTime, scope: EditScope?, onMoved: (CalendarRepository.MovedEvent) -> Unit) {
-        viewModelScope.launch { repository.moveOccurrence(occurrence, start, scope)?.let(onMoved) }
+    fun moveEvent(occurrence: Occurrence, start: LocalDateTime, scope: EditScope?, onMoved: (CalendarRepository.MovedEvent?) -> Unit) {
+        viewModelScope.launch { onMoved(repository.moveOccurrence(occurrence, start, scope)) }
     }
 
-    fun undoMove(moved: CalendarRepository.MovedEvent) {
-        viewModelScope.launch { moved.undo() }
+    fun undoMove(moved: CalendarRepository.MovedEvent, onConflict: () -> Unit) {
+        viewModelScope.launch { if (!moved.undo()) onConflict() }
     }
 
     companion object {

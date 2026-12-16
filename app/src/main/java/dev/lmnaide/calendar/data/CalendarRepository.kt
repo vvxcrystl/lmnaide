@@ -175,7 +175,12 @@ class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
         }
 
     /** Splits a series at [occurrenceDate]; [replacement] becomes the new tail of the series. */
-    suspend fun replaceFollowing(series: EventEntity, occurrenceDate: LocalDate, replacement: EventEntity): Long =
+    suspend fun replaceFollowing(
+        series: EventEntity,
+        occurrenceDate: LocalDate,
+        replacement: EventEntity,
+        splitExceptions: List<Long> = emptyList(),
+    ): Long =
         CloudDatabase.withOperationGroup(db) {
             db.withTransaction {
                 if (occurrenceDate <= series.localStart().toLocalDate()) {
@@ -183,35 +188,42 @@ class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
                     series.id
                 } else {
                     eventDao.update(series.copy(recurrenceUntil = occurrenceDate.minusDays(1).toEpochDay()))
-                    eventDao.insert(replacement.copy(id = 0, exceptions = emptyList()))
+                    eventDao.insert(replacement.copy(id = 0, exceptions = splitExceptions))
                 }
             }
         }
 
-    /**
-     * Moves [occurrence] to [start], keeping its length. Returns the ID of the event that now holds
-     * the occurrence and a function that puts everything back, or null if the event is gone.
-     */
-    suspend fun moveOccurrence(occurrence: Occurrence, start: LocalDateTime, scope: EditScope?): MovedEvent? {
-        val series = eventDao.get(occurrence.event.id) ?: return null
-        val moved = movedEvent(series, occurrence, start, scope)
-        val date = occurrence.startDate
-        val id = when (scope) {
-            EditScope.THIS -> replaceOccurrence(series, date, moved)
-            EditScope.FOLLOWING -> replaceFollowing(series, date, moved)
-            null, EditScope.ALL -> saveEvent(moved)
-        }
-        return MovedEvent(id) {
-            CloudDatabase.withOperationGroup(db) {
-                db.withTransaction {
-                    if (id != series.id) eventDao.get(id)?.let { eventDao.delete(it) }
-                    eventDao.update(series)
+    /** Move only the occurrence the user picked up. Sync may have changed it during the drag. */
+    suspend fun moveOccurrence(occurrence: Occurrence, start: LocalDateTime, scope: EditScope?): MovedEvent? =
+        db.withTransaction {
+            val series = occurrence.event
+            if (eventDao.get(series.id) != series) return@withTransaction null
+            val moved = movedEvent(series, occurrence, start, scope)
+            val date = occurrence.startDate
+            val id = when (scope) {
+                EditScope.THIS -> replaceOccurrence(series, date, moved)
+                EditScope.FOLLOWING -> replaceFollowing(series, date, moved, splitExceptions = moved.exceptions)
+                null, EditScope.ALL -> saveEvent(moved)
+            }
+            // A split changes two rows. Undo both together only if neither has been edited since.
+            val saved = moved.copy(id = id)
+            val remaining = if (id != series.id) eventDao.get(series.id) else null
+            MovedEvent(id) {
+                CloudDatabase.withOperationGroup(db) {
+                    db.withTransaction undo@{
+                        if (eventDao.get(id) != saved) return@undo false
+                        if (remaining != null) {
+                            if (eventDao.get(series.id) != remaining) return@undo false
+                            eventDao.delete(saved)
+                        }
+                        eventDao.update(series)
+                        true
+                    }
                 }
             }
         }
-    }
 
-    class MovedEvent(val eventId: Long, val undo: suspend () -> Unit)
+    class MovedEvent(val eventId: Long, val undo: suspend () -> Boolean)
 
     /** Marks one occurrence of a task as done or not done. */
     suspend fun setCompleted(eventId: Long, occurrenceDate: LocalDate, done: Boolean) {

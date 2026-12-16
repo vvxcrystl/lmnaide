@@ -153,12 +153,19 @@ fun MainScreen(
     val requestClockAlarm = rememberClockAlarmRequester()
     val moveEvent: (Occurrence, LocalDateTime, EditScope?) -> Unit = { occurrence, start, editScope ->
         viewModel.moveEvent(occurrence, start, editScope) { moved ->
+            if (moved == null) {
+                scope.launch { snackbars.showSnackbar("This item changed. Try moving it again.") }
+                return@moveEvent
+            }
             // Clock doesn't follow edits, so a high-importance event asks for a new alarm.
             requestClockAlarm(EventLink(moved.eventId, start.toEpochSecond(ZoneOffset.UTC)), true)
             scope.launch {
+                snackbars.currentSnackbarData?.dismiss()
                 val message = if (occurrence.isTask) "Task moved" else "Event moved"
                 val result = snackbars.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short)
-                if (result == SnackbarResult.ActionPerformed) viewModel.undoMove(moved)
+                if (result == SnackbarResult.ActionPerformed) viewModel.undoMove(moved) {
+                    scope.launch { snackbars.showSnackbar("Can't undo this move. The item changed again.") }
+                }
             }
         }
     }
