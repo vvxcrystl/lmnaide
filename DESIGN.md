@@ -205,7 +205,7 @@ A RemoteViews agenda that matches the app without Compose:
 - 24dp-radius panel: `#F1F3F4` in light, `#303030` in dark. It follows the app's theme setting, not the launcher's.
 - A month title and a "+" shortcut in the header.
 - 42dp date badges, filled primary for today.
-- 12dp-radius cards tinted with the event's color, with contrasting text and an 18dp importance icon. Each task gets its own card with its title.
+- 12dp-radius cards tinted with the event's color, with contrasting text and an 18dp importance icon. Each task gets its own card with the open check circle in front of its title, and its time line reads "Task" or "Task, due 3 PM", as in Schedule.
 
 ## Motion
 
