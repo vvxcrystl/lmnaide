@@ -89,9 +89,7 @@ fun TasksView(
     val resolver = LocalContext.current.contentResolver
     LaunchedEffect(tickCount) {
         if (tickCount == 0) return@LaunchedEffect
-        if (Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f) {
-            delay(HOLD_MS)
-        }
+        delay(HOLD_MS)
         // Undo or sync may have changed the saved state while the animation was playing.
         ticked.clear()
         held = null
@@ -105,9 +103,14 @@ fun TasksView(
     fun isDone(task: Occurrence) = ticked[task.key] ?: task.completed
     val toggle: (Occurrence) -> Unit = { task ->
         val wasDone = isDone(task)
-        if (held == null) held = tasks
-        ticked[task.key] = !wasDone
-        tickCount++
+        if (!wasDone && Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f) {
+            held = tasks
+            ticked[task.key] = true
+            tickCount++
+        } else {
+            ticked.clear()
+            held = null
+        }
         haptics.performHapticFeedback(if (wasDone) HapticFeedbackType.ToggleOff else HapticFeedbackType.Confirm)
         onToggleTask(task, !wasDone)
     }
