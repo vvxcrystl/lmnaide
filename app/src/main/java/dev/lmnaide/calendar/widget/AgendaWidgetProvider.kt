@@ -93,6 +93,7 @@ private data class WidgetPalette(
     val addForeground: Int,
     val todayBackground: Int,
     val todayForeground: Int,
+    val taskSliceBackground: Int,
 )
 
 private fun widgetPalette(context: Context): WidgetPalette {
@@ -104,6 +105,7 @@ private fun widgetPalette(context: Context): WidgetPalette {
         colors.surfaceContainer.toArgb(), colors.onSurface.toArgb(), colors.onSurfaceVariant.toArgb(),
         colors.primaryContainer.toArgb(), colors.onPrimaryContainer.toArgb(),
         colors.primary.toArgb(), colors.onPrimary.toArgb(),
+        colors.surfaceContainerHigh.toArgb(),
     )
 }
 
@@ -126,7 +128,48 @@ private fun applyBackground(context: Context, views: RemoteViews, id: Int, color
     }
 }
 
-internal data class AgendaRow(val date: LocalDate, val showDate: Boolean, val occurrence: Occurrence)
+internal sealed interface AgendaRow {
+    val date: LocalDate
+    val showDate: Boolean
+
+    data class Event(override val date: LocalDate, override val showDate: Boolean, val occurrence: Occurrence) : AgendaRow
+    data class HighTask(override val date: LocalDate, override val showDate: Boolean, val occurrence: Occurrence) : AgendaRow
+    data class PendingTasks(override val date: LocalDate, override val showDate: Boolean, val count: Int) : AgendaRow
+    data class EmptyToday(override val date: LocalDate) : AgendaRow {
+        override val showDate: Boolean = true
+    }
+}
+
+internal fun buildAgendaRows(occurrences: List<Occurrence>, today: LocalDate, limit: Int = 100): List<AgendaRow> {
+    val byDay = occurrences
+        .sortedWith(compareBy<Occurrence> { maxOf(today, it.startDate) }.then(EventIndex.OccurrenceOrder))
+        .groupBy { maxOf(today, it.startDate) }
+    val rows = mutableListOf<AgendaRow>()
+    if (today !in byDay) {
+        rows += AgendaRow.EmptyToday(today)
+    }
+    for ((date, dayItems) in byDay) {
+        if (rows.size >= limit) break
+        var first = true
+        val (tasks, events) = dayItems.partition { it.isTask }
+        val (highTasks, otherTasks) = tasks.partition { it.event.importance == Importance.HIGH }
+        for (task in highTasks) {
+            if (rows.size >= limit) break
+            rows += AgendaRow.HighTask(date, first, task)
+            first = false
+        }
+        if (otherTasks.isNotEmpty() && rows.size < limit) {
+            rows += AgendaRow.PendingTasks(date, first, otherTasks.size)
+            first = false
+        }
+        for (event in events) {
+            if (rows.size >= limit) break
+            rows += AgendaRow.Event(date, first, event)
+            first = false
+        }
+    }
+    return rows
+}
 
 internal suspend fun loadRows(context: Context): List<AgendaRow> {
     val today = LocalDate.now()
@@ -136,41 +179,13 @@ internal suspend fun loadRows(context: Context): List<AgendaRow> {
         val calendar = calendars[event.calendarId] ?: return@flatMap emptyList()
         RecurrenceExpander.expand(event, event.displayColor(calendar.color), calendar.name, today, today.plusDays(30))
     }.filter { !it.completed && (!it.isTask || settings.showTasks) && (it.allDay || it.end >= LocalDateTime.now() || it.isTask) }
-        .sortedWith(compareBy<Occurrence> { maxOf(today, it.startDate) }.then(EventIndex.OccurrenceOrder))
-    val rows = mutableListOf<AgendaRow>()
-    var previous: LocalDate? = null
-    occurrences.take(100).forEach {
-        val date = maxOf(today, it.startDate)
-        rows += AgendaRow(date, date != previous, it)
-        previous = date
-    }
-    return rows
+    return buildAgendaRows(occurrences, today)
 }
 
-internal fun rowView(context: Context, row: AgendaRow): RemoteViews {
-    val views = RemoteViews(context.packageName, R.layout.widget_agenda_row)
-    val palette = widgetPalette(context)
-    val today = row.date == LocalDate.now()
-    views.setTextViewText(R.id.widget_date, if (!row.showDate) "" else row.date.format(DateTimeFormatter.ofPattern(if (today) "EEEEE\nd" else "EEE\nd")))
-    views.setInt(R.id.widget_date, "setBackgroundResource", if (today && row.showDate) R.drawable.widget_today else 0)
-    views.setTextColor(R.id.widget_date, if (today) palette.todayForeground else palette.foreground)
-    if (today && row.showDate) applyBackground(context, views, R.id.widget_date, palette.todayBackground, "today")
-    val occurrence = row.occurrence
-    val color = occurrence.color
-    val importance = occurrence.event.importance
-    views.setViewVisibility(R.id.widget_importance, if (importance == null) View.GONE else View.VISIBLE)
-    importance?.let {
-        val drawable = when (it) {
-            Importance.LOW -> R.drawable.widget_importance_low
-            Importance.MEDIUM -> R.drawable.widget_importance_medium
-            Importance.HIGH -> R.drawable.widget_importance_high
-        }
-        views.setImageViewResource(R.id.widget_importance, drawable)
-        views.setContentDescription(R.id.widget_importance, "${it.label} importance")
-    }
+private fun applyCardColor(views: RemoteViews, color: Int) {
     // Tint a rounded drawable instead of tinting the rectangular layout background.
     views.setInt(R.id.widget_card, "setBackgroundResource", R.drawable.widget_card)
-    if (Build.VERSION.SDK_INT >= 31) views.setColorStateList(R.id.widget_card, "setBackgroundTintList", android.content.res.ColorStateList.valueOf(color))
+    if (Build.VERSION.SDK_INT >= 31) views.setColorStateList(R.id.widget_card, "setBackgroundTintList", ColorStateList.valueOf(color))
     else views.setInt(R.id.widget_card, "setBackgroundResource", when (color) {
         0xFFD50000.toInt() -> R.drawable.widget_color_tomato
         0xFFE67C73.toInt() -> R.drawable.widget_color_flamingo
@@ -188,21 +203,96 @@ internal fun rowView(context: Context, row: AgendaRow): RemoteViews {
         Importance.HIGH.argb -> R.drawable.widget_color_importance_high
         else -> R.drawable.widget_color_peacock
     })
-    val luminance = Color.red(color)*0.299 + Color.green(color)*0.587 + Color.blue(color)*0.114
-    val text = if (luminance > 160) Color.BLACK else Color.WHITE
-    // Tasks get the app's open check circle, and the time line below starts with "Task".
-    views.setViewVisibility(R.id.widget_task, if (occurrence.isTask) View.VISIBLE else View.GONE)
-    views.setInt(R.id.widget_task, "setColorFilter", text)
-    views.setTextViewText(R.id.widget_title, occurrence.event.title.ifBlank { "(No title)" })
-    views.setTextColor(R.id.widget_title, text)
-    views.setTextColor(R.id.widget_time, text)
-    val use24h = context.container.settings.settings.value.use24Hour
-    views.setTextViewText(R.id.widget_time, when {
-        !occurrence.isTask -> Fmt.occurrenceTime(occurrence, use24h)
-        occurrence.allDay -> "Task"
-        else -> "Task, due ${Fmt.time(occurrence.start.toLocalTime(), use24h)}"
-    })
-    views.setOnClickFillInIntent(R.id.widget_row, MainActivity.eventIntent(context, occurrence.event.id, occurrence.instanceId))
+}
+
+internal fun rowView(context: Context, row: AgendaRow): RemoteViews {
+    val views = RemoteViews(context.packageName, R.layout.widget_agenda_row)
+    val palette = widgetPalette(context)
+    val today = row.date == LocalDate.now()
+    views.setTextViewText(R.id.widget_date, if (!row.showDate) "" else row.date.format(DateTimeFormatter.ofPattern(if (today) "EEEEE\nd" else "EEE\nd")))
+    views.setInt(R.id.widget_date, "setBackgroundResource", if (today && row.showDate) R.drawable.widget_today else 0)
+    views.setTextColor(R.id.widget_date, if (today) palette.todayForeground else palette.foreground)
+    if (today && row.showDate) applyBackground(context, views, R.id.widget_date, palette.todayBackground, "today")
+
+    val density = context.resources.displayMetrics.density
+    val padX = (10 * density).toInt()
+    val compactPadY = (8 * density).toInt()
+    val fullPadY = (7 * density).toInt()
+
+    when (row) {
+        is AgendaRow.EmptyToday -> {
+            views.setInt(R.id.widget_card, "setBackgroundResource", 0)
+            views.setViewPadding(R.id.widget_card, padX, compactPadY, padX, compactPadY)
+            views.setViewVisibility(R.id.widget_importance, View.GONE)
+            views.setViewVisibility(R.id.widget_task, View.GONE)
+            views.setViewVisibility(R.id.widget_time, View.GONE)
+            views.setTextViewText(R.id.widget_title, "Nothing planned for today")
+            views.setTextColor(R.id.widget_title, palette.secondary)
+            views.setOnClickFillInIntent(R.id.widget_row, Intent())
+        }
+        is AgendaRow.PendingTasks -> {
+            views.setInt(R.id.widget_card, "setBackgroundResource", R.drawable.widget_card)
+            if (Build.VERSION.SDK_INT >= 31) {
+                views.setColorStateList(R.id.widget_card, "setBackgroundTintList", ColorStateList.valueOf(palette.taskSliceBackground))
+            }
+            views.setViewPadding(R.id.widget_card, padX, compactPadY, padX, compactPadY)
+            views.setViewVisibility(R.id.widget_importance, View.GONE)
+            views.setViewVisibility(R.id.widget_task, View.VISIBLE)
+            views.setInt(R.id.widget_task, "setColorFilter", palette.todayBackground)
+            views.setViewVisibility(R.id.widget_time, View.GONE)
+            val label = if (row.count == 1) "1 pending task" else "${row.count} pending tasks"
+            views.setTextViewText(R.id.widget_title, label)
+            views.setTextColor(R.id.widget_title, palette.foreground)
+            views.setOnClickFillInIntent(R.id.widget_row, MainActivity.tasksIntent(context))
+        }
+        is AgendaRow.HighTask -> {
+            val occurrence = row.occurrence
+            val color = occurrence.color
+            applyCardColor(views, color)
+            views.setViewPadding(R.id.widget_card, padX, compactPadY, padX, compactPadY)
+            val luminance = Color.red(color) * 0.299 + Color.green(color) * 0.587 + Color.blue(color) * 0.114
+            val text = if (luminance > 160) Color.BLACK else Color.WHITE
+            views.setViewVisibility(R.id.widget_task, View.VISIBLE)
+            views.setInt(R.id.widget_task, "setColorFilter", text)
+            views.setViewVisibility(R.id.widget_importance, View.VISIBLE)
+            views.setImageViewResource(R.id.widget_importance, R.drawable.widget_importance_high)
+            views.setContentDescription(R.id.widget_importance, "${Importance.HIGH.label} importance")
+            views.setViewVisibility(R.id.widget_time, View.GONE)
+            val use24h = context.container.settings.settings.value.use24Hour
+            val baseTitle = occurrence.event.title.ifBlank { "(No title)" }
+            val title = if (occurrence.allDay) baseTitle else "$baseTitle · ${Fmt.time(occurrence.start.toLocalTime(), use24h)}"
+            views.setTextViewText(R.id.widget_title, title)
+            views.setTextColor(R.id.widget_title, text)
+            views.setOnClickFillInIntent(R.id.widget_row, MainActivity.eventIntent(context, occurrence.event.id, occurrence.instanceId))
+        }
+        is AgendaRow.Event -> {
+            val occurrence = row.occurrence
+            val color = occurrence.color
+            applyCardColor(views, color)
+            views.setViewPadding(R.id.widget_card, padX, fullPadY, padX, fullPadY)
+            val importance = occurrence.event.importance
+            views.setViewVisibility(R.id.widget_importance, if (importance == null) View.GONE else View.VISIBLE)
+            importance?.let {
+                val drawable = when (it) {
+                    Importance.LOW -> R.drawable.widget_importance_low
+                    Importance.MEDIUM -> R.drawable.widget_importance_medium
+                    Importance.HIGH -> R.drawable.widget_importance_high
+                }
+                views.setImageViewResource(R.id.widget_importance, drawable)
+                views.setContentDescription(R.id.widget_importance, "${it.label} importance")
+            }
+            val luminance = Color.red(color) * 0.299 + Color.green(color) * 0.587 + Color.blue(color) * 0.114
+            val text = if (luminance > 160) Color.BLACK else Color.WHITE
+            views.setViewVisibility(R.id.widget_task, View.GONE)
+            views.setViewVisibility(R.id.widget_time, View.VISIBLE)
+            views.setTextViewText(R.id.widget_title, occurrence.event.title.ifBlank { "(No title)" })
+            views.setTextColor(R.id.widget_title, text)
+            views.setTextColor(R.id.widget_time, text)
+            val use24h = context.container.settings.settings.value.use24Hour
+            views.setTextViewText(R.id.widget_time, Fmt.occurrenceTime(occurrence, use24h))
+            views.setOnClickFillInIntent(R.id.widget_row, MainActivity.eventIntent(context, occurrence.event.id, occurrence.instanceId))
+        }
+    }
     return views
 }
 

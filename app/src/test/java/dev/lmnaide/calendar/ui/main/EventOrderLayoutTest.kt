@@ -25,11 +25,12 @@ class EventOrderLayoutTest {
         assertEquals(listOf(2L to 0, 1L to 1), lanes.map { it.occurrence.event.id to it.lane })
     }
 
-    @Test fun nowLineShowsOnlyWhereItSplitsStartedFromUpcoming() {
+    @Test fun nowLineAlwaysShowsAfterLastStartedOrUntimedItem() {
         val now = day.atTime(12, 0)
         assertEquals(1, nowLineIndex(listOf(occurrence(1, 9, 10), occurrence(2, 15, 16)), now))
         assertEquals(2, nowLineIndex(listOf(occurrence(1, 9, 10), occurrence(2, 10, 11)), now))
-        // High at 15:00 sorts above a past 9:00 event, so no single point divides them.
-        assertEquals(-1, nowLineIndex(listOf(occurrence(2, 15, 16, Importance.HIGH), occurrence(1, 9, 10)), now))
+        // High at 15:00 sorts above a past 9:00 event; the line still sits below the past event.
+        assertEquals(2, nowLineIndex(listOf(occurrence(2, 15, 16, Importance.HIGH), occurrence(1, 9, 10)), now))
+        assertEquals(0, nowLineIndex(listOf(occurrence(1, 15, 16)), now))
     }
 }

@@ -46,6 +46,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FabPosition
@@ -53,6 +54,7 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Scaffold
@@ -257,6 +259,24 @@ fun MainScreen(
                             var todayTaps by remember { mutableIntStateOf(0) }
                             if (!tasksView) IconButton(onClick = { todayTaps++; jumpTo(today) }) {
                                 TodayIcon(today, todayTaps)
+                            }
+                            IconButton(
+                                onClick = {
+                                    if (tasksView) {
+                                        viewModel.setView(returnView ?: CalendarView.SCHEDULE)
+                                        returnView = null
+                                    } else {
+                                        returnView = settings.view
+                                        pickerOpen = false
+                                        viewModel.setView(CalendarView.TASKS)
+                                    }
+                                },
+                            ) {
+                                Icon(
+                                    Icons.Outlined.TaskAlt,
+                                    contentDescription = if (tasksView) "Back to calendar" else "Tasks",
+                                    tint = if (tasksView) MaterialTheme.colorScheme.primary else LocalContentColor.current,
+                                )
                             }
                         },
                         colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
