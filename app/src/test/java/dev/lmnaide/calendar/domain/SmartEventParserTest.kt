@@ -175,6 +175,32 @@ class SmartEventParserTest {
             "tomorrow at 3pm", "Work 10/20 at 3pm", "Work every Monday tomorrow at 3pm",
         ).forEach { assertTrue("Should clarify: $it", SmartEventParser.parse(it, today) is SmartEventResult.NeedsDetails) }
     }
+    @Test fun relativeAliasesAndTimes() {
+        val now = LocalDateTime.of(2026, 10, 8, 22, 30)
+        fun checkNow(text: String, title: String, start: String, end: String, allDay: Boolean = false) {
+            val result = SmartEventParser.parse(text, today, now = now)
+            assertTrue("$text: $result", result is SmartEventResult.Success)
+            val event = (result as SmartEventResult.Success).event
+            assertEquals(title, event.title)
+            assertEquals(LocalDateTime.parse(start), event.start)
+            assertEquals(LocalDateTime.parse(end), event.end)
+            assertEquals(allDay, event.allDay)
+        }
+        checkNow("Dentist in a day", "Dentist", "2026-10-09T00:00", "2026-10-10T00:00", allDay = true)
+        checkNow("Dentist in one week at 3pm", "Dentist", "2026-10-15T15:00", "2026-10-15T16:00")
+        checkNow("Call mom in an hour", "Call mom", "2026-10-08T23:30", "2026-10-09T00:30")
+        checkNow("Call mom in 30 minutes", "Call mom", "2026-10-08T23:00", "2026-10-09T00:00")
+        checkNow("Call mom in 1 hour", "Call mom", "2026-10-08T23:30", "2026-10-09T00:30")
+        checkNow("Call mom in an hour for 30 minutes", "Call mom", "2026-10-08T23:30", "2026-10-09T00:00")
+        checkNow("Call mom in 90 mins", "Call mom", "2026-10-09T00:00", "2026-10-09T01:00")
+        listOf("Call mom tomorrow in an hour", "Call mom in an hour at 3pm").forEach {
+            assertTrue("Should clarify: $it", SmartEventParser.parse(it, today, now = now) is SmartEventResult.NeedsDetails)
+        }
+        checkNow("Lunch in a cafe tomorrow", "Lunch in a cafe", "2026-10-09T00:00", "2026-10-10T00:00", allDay = true)
+        checkNow("Meeting in a room at 3pm", "Meeting in a room", "2026-10-08T15:00", "2026-10-08T16:00")
+        checkNow("Sleep in an hour-long nap tomorrow", "Sleep in an hour-long nap", "2026-10-09T00:00", "2026-10-10T00:00", allDay = true)
+        checkNow("Lunch in a daycare tomorrow", "Lunch in a daycare", "2026-10-09T00:00", "2026-10-10T00:00", allDay = true)
+    }
     @Test fun bareHoursGuessAmOrPm() {
         check("Work from 9 to 5 on Friday", "Work", "2026-10-09T09:00", "2026-10-09T17:00")
         check("Work tomorrow from 3 to 5", "Work", "2026-10-09T15:00", "2026-10-09T17:00")

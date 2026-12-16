@@ -191,7 +191,7 @@ class EventEditorViewModel(
         }
         if (initialText.isBlank()) return blank
         // Keep whatever quick add understood; otherwise the text becomes the title.
-        val parsed = SmartEventParser.parse(initialText, now.toLocalDate(), settings.defaultDurationMinutes, initialTask, date)
+        val parsed = SmartEventParser.parse(initialText, now.toLocalDate(), settings.defaultDurationMinutes, initialTask, date, now)
         return when (parsed) {
             is SmartEventResult.Success -> blank.withDraft(parsed.event)
             is SmartEventResult.NeedsDetails -> blank.copy(title = initialText)
