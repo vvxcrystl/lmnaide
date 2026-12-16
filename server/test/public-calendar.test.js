@@ -78,6 +78,19 @@ test("Public link combines calendars, strips private details, updates live and r
   const html = await fetch(base + first.path);
   assert.equal(html.status, 200);
   assert.match(await html.text(), /src="\/app.js"/);
+  const feedPath = () => base + "/api/v1" + first.path + "/calendar.ics";
+  const feed = await fetch(feedPath());
+  assert.equal(feed.status, 200);
+  assert.match(feed.headers.get("content-type"), /^text\/calendar/);
+  const ics = (await feed.text()).replaceAll(/\r\n[ \t]/g, "");
+  assert.equal(ics.match(/BEGIN:VEVENT/g).length, 2, "the feed holds every public event");
+  assert.ok(ics.includes("X-WR-CALNAME:Alice's calendar"));
+  assert.ok(ics.includes("SUMMARY:Alice is busy"));
+  assert.ok(ics.includes("SUMMARY:Public title"));
+  for (const secret of ["Private title", "private-event", "Other account"])
+    assert.equal(ics.includes(secret), false, secret);
+  const uids = (text) => text.replaceAll(/\r\n[ \t]/g, "").match(/^UID:.*$/gm);
+  assert.deepEqual(uids((await (await fetch(feedPath())).text())), uids(ics), "UIDs stay stable between refreshes");
 
   app.close();
   await start();
@@ -101,6 +114,7 @@ test("Public link combines calendars, strips private details, updates live and r
   assert.equal((await read()).status, 200, "other account cannot revoke the link");
   assert.equal((await share("revoke")).active, false);
   assert.equal((await read()).status, 404);
+  assert.equal((await fetch(feedPath())).status, 404, "revoking also stops the feed");
   const second = await share("create");
   assert.notEqual(second.path, first.path);
   assert.equal((await read()).status, 404, "old links never become valid again");

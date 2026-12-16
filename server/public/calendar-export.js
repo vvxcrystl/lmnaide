@@ -73,13 +73,9 @@ function fold(line) {
   return result;
 }
 
-export function toICalendar(event, uid, now = Date.now()) {
+function eventLines(event, uid, now) {
   const suffix = event.allDay ? ";VALUE=DATE" : "";
   const lines = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//lmnaide//Shared events//EN",
-    "CALSCALE:GREGORIAN",
     "BEGIN:VEVENT",
     "UID:" + uid,
     "DTSTAMP:" + calendarDate(now),
@@ -87,11 +83,40 @@ export function toICalendar(event, uid, now = Date.now()) {
   ];
   if (exportEnd(event) > event.start)
     lines.push("DTEND" + suffix + ":" + calendarDate(exportEnd(event), event.allDay));
-  lines.push("SUMMARY:" + escapeText(event.title));
+  lines.push("SUMMARY:" + escapeText(event.title || "(No title)"));
   if (event.description) lines.push("DESCRIPTION:" + escapeText(event.description));
   if (event.location) lines.push("LOCATION:" + escapeText(event.location));
   const rule = recurrenceRule(event);
   if (rule) lines.push("RRULE:" + rule);
-  lines.push("END:VEVENT", "END:VCALENDAR");
+  lines.push("END:VEVENT");
+  return lines;
+}
+
+function calendarText(name, body) {
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//lmnaide//Shared events//EN",
+    "CALSCALE:GREGORIAN",
+    ...(name ? ["X-WR-CALNAME:" + escapeText(name)] : []),
+    ...body,
+    "END:VCALENDAR",
+  ];
   return lines.map(fold).join("\r\n") + "\r\n";
+}
+
+export function toICalendar(event, uid, now = Date.now()) {
+  return calendarText(null, eventLines(event, uid, now));
+}
+
+/** A whole calendar for subscriptions. Each entry is { event, uid }. */
+export function toICalendarFeed(name, entries, now = Date.now()) {
+  return calendarText(name, entries.flatMap(({ event, uid }) => eventLines(event, uid, now)));
+}
+
+/** Opens Google Calendar's "Add calendar from URL" for an iCalendar feed. */
+export function googleSubscribeUrl(feedUrl) {
+  const url = new URL("https://calendar.google.com/calendar/r");
+  url.searchParams.set("cid", feedUrl.replace(/^https?:/, "webcal:"));
+  return url.href;
 }
