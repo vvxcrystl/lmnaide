@@ -374,34 +374,23 @@ private fun ImportanceMenu(importance: Importance?, onPick: (Importance?) -> Uni
     val currentImportance by rememberUpdatedState(importance)
     val currentOnPick by rememberUpdatedState(onPick)
     val rtl = LocalLayoutDirection.current == LayoutDirection.Rtl
-    val stepPx = with(LocalDensity.current) { 32.dp.toPx() }
     Box {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier
                 .clip(CircleShape)
                 // Only claims horizontal drags, so a vertical drag still moves the sheet, and a drag
-                // cancels the tap below it.
-                .pointerInput(rtl, stepPx) {
-                    var index = 0
-                    var travel = 0f
-                    detectHorizontalDragGestures(
-                        onDragStart = {
-                            index = ImportanceOptions.indexOf(currentImportance)
-                            travel = 0f
-                        },
-                    ) { change, dx ->
+                // cancels the tap below it. Each swipe moves one level, however far it goes.
+                .pointerInput(rtl) {
+                    var stepped = false
+                    detectHorizontalDragGestures(onDragStart = { stepped = false }) { change, dx ->
                         change.consume()
-                        travel += if (rtl) dx else -dx
-                        val steps = (travel / stepPx).toInt()
-                        if (steps != 0) {
-                            travel -= steps * stepPx
-                            val next = (index + steps).coerceIn(0, ImportanceOptions.lastIndex)
-                            if (next != index) {
-                                index = next
-                                currentOnPick(ImportanceOptions[next])
-                            }
-                        }
+                        if (stepped || dx == 0f) return@detectHorizontalDragGestures
+                        stepped = true
+                        val step = if ((dx < 0) != rtl) 1 else -1
+                        val index = ImportanceOptions.indexOf(currentImportance)
+                        val next = (index + step).coerceIn(0, ImportanceOptions.lastIndex)
+                        if (next != index) currentOnPick(ImportanceOptions[next])
                     }
                 }
                 .clickable(onClickLabel = "Change importance") { menuOpen = true }
