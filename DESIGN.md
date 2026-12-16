@@ -16,7 +16,7 @@ Settings → Appearance also offers optional named themes (Material You, Lemonad
 2. **Spend boldness in one place.** The month banners are the one decorative element. Don't add gradients, shadows, illustrations or motion anywhere else just for decoration.
 3. **Follow the platform.** Use stock Material 3 components and default behaviors before building custom ones. Dynamic color is on by default.
 4. **Every mark carries information.** Dots, pills, check circles, fading and strikethrough each encode a state (importance, task, completed, past). Don't use them as decoration.
-5. **Act in place.** Common actions happen where you are: tick a task in the list, tap an empty hour to create, hold and drag across hours to create an event that long, snooze from the notification. Full screens are for full editing.
+5. **Act in place.** Common actions happen where you are: tick a task in the list, tap an empty hour to create, hold and drag across hours to create an event that long, hold an event and drag it to move it, snooze from the notification. Full screens are for full editing.
 6. **Plain words.** Sentence case, active verbs, no jargon. See [Writing](#writing).
 
 ## Color
@@ -121,6 +121,7 @@ Radius follows hierarchy: the denser and smaller the element, the tighter the co
 - **Today** gets a filled primary circle behind the date. A selected date uses primaryContainer.
 - **Now line:** 2dp primary line with a 10dp dot, on today only.
 - **Compact mode:** grid columns narrower than 64dp switch to smaller text and show only the start time.
+- **Moving events:** hold a timed event to pick it up. Short events also catch a hold in a 48dp band around them. A faint copy stays where it was, and the held event follows your finger in 15-minute steps, across days on the same page, with its new time in a primary pill above it. The grid scrolls when you hold it near the top or bottom. Letting go less than 15 minutes from where it was changes nothing. A repeating event asks "Move recurring event" with the usual three choices, and every move shows "Event moved" or "Task moved" with Undo.
 
 ## Components
 

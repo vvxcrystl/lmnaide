@@ -6,6 +6,7 @@ import dev.lmnaide.calendar.data.CalendarEntity
 import dev.lmnaide.calendar.data.CalendarRepository
 import dev.lmnaide.calendar.data.CalendarView
 import dev.lmnaide.calendar.data.SettingsRepository
+import dev.lmnaide.calendar.domain.EditScope
 import dev.lmnaide.calendar.domain.EventIndex
 import dev.lmnaide.calendar.domain.Occurrence
 import dev.lmnaide.calendar.ui.common.appViewModelFactory
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import java.time.LocalDate
+import java.time.LocalDateTime
 
 class MainViewModel(
     private val repository: CalendarRepository,
@@ -55,6 +57,15 @@ class MainViewModel(
 
     fun setTaskCompleted(occurrence: Occurrence, done: Boolean) {
         viewModelScope.launch { repository.setCompleted(occurrence.event.id, occurrence.startDate, done) }
+    }
+
+    /** Moves an occurrence to [start] and reports the moved event, or null if it no longer exists. */
+    fun moveEvent(occurrence: Occurrence, start: LocalDateTime, scope: EditScope?, onMoved: (CalendarRepository.MovedEvent) -> Unit) {
+        viewModelScope.launch { repository.moveOccurrence(occurrence, start, scope)?.let(onMoved) }
+    }
+
+    fun undoMove(moved: CalendarRepository.MovedEvent) {
+        viewModelScope.launch { moved.undo() }
     }
 
     companion object {

@@ -93,10 +93,12 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lmnaide.calendar.data.CalendarView
+import dev.lmnaide.calendar.domain.EditScope
 import dev.lmnaide.calendar.domain.Occurrence
 import dev.lmnaide.calendar.ui.EventLink
 import dev.lmnaide.calendar.ui.event.QuickAddSheet
 import dev.lmnaide.calendar.ui.event.QuickAddViewModel
+import dev.lmnaide.calendar.ui.event.rememberClockAlarmRequester
 import dev.lmnaide.calendar.ui.common.Fmt
 import dev.lmnaide.calendar.ui.common.Motion
 import dev.lmnaide.calendar.ui.common.rememberNow
@@ -105,6 +107,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import java.time.Duration
 import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneOffset
 import java.time.YearMonth
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -146,6 +150,18 @@ fun MainScreen(
     BackHandler(enabled = pickerOpen && !drawerState.isOpen) { pickerOpen = false }
 
     val openEvent: (Occurrence) -> Unit = { onOpenEvent(EventLink(it.event.id, it.instanceId)) }
+    val requestClockAlarm = rememberClockAlarmRequester()
+    val moveEvent: (Occurrence, LocalDateTime, EditScope?) -> Unit = { occurrence, start, editScope ->
+        viewModel.moveEvent(occurrence, start, editScope) { moved ->
+            // Clock doesn't follow edits, so a high-importance event asks for a new alarm.
+            requestClockAlarm(EventLink(moved.eventId, start.toEpochSecond(ZoneOffset.UTC)), true)
+            scope.launch {
+                val message = if (occurrence.isTask) "Task moved" else "Event moved"
+                val result = snackbars.showSnackbar(message, actionLabel = "Undo", duration = SnackbarDuration.Short)
+                if (result == SnackbarResult.ActionPerformed) viewModel.undoMove(moved)
+            }
+        }
+    }
     // Opening a day from another view switches to the day view; back returns to where you were.
     var returnView by rememberSaveable { mutableStateOf<CalendarView?>(null) }
     BackHandler(enabled = returnView != null && !drawerState.isOpen && !pickerOpen) {
@@ -318,6 +334,7 @@ fun MainScreen(
                                         onCreateRange = { start, end ->
                                             onCreateEvent(start.toLocalDate(), start.hour * 60 + start.minute, Duration.between(start, end).toMinutes().toInt())
                                         },
+                                        onMoveEvent = moveEvent,
                                     )
                                 }
                             }

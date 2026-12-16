@@ -2,6 +2,9 @@ package dev.lmnaide.calendar.data
 
 import androidx.room.withTransaction
 import dev.lmnaide.calendar.domain.CanadianHolidays
+import dev.lmnaide.calendar.domain.EditScope
+import dev.lmnaide.calendar.domain.Occurrence
+import dev.lmnaide.calendar.domain.movedEvent
 import dev.lmnaide.calendar.domain.futureEventsNeedingReminderUpdate
 import dev.lmnaide.calendar.sync.CloudDatabase
 import dev.lmnaide.calendar.ui.common.EventColors
@@ -184,6 +187,31 @@ class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
                 }
             }
         }
+
+    /**
+     * Moves [occurrence] to [start], keeping its length. Returns the ID of the event that now holds
+     * the occurrence and a function that puts everything back, or null if the event is gone.
+     */
+    suspend fun moveOccurrence(occurrence: Occurrence, start: LocalDateTime, scope: EditScope?): MovedEvent? {
+        val series = eventDao.get(occurrence.event.id) ?: return null
+        val moved = movedEvent(series, occurrence, start, scope)
+        val date = occurrence.startDate
+        val id = when (scope) {
+            EditScope.THIS -> replaceOccurrence(series, date, moved)
+            EditScope.FOLLOWING -> replaceFollowing(series, date, moved)
+            null, EditScope.ALL -> saveEvent(moved)
+        }
+        return MovedEvent(id) {
+            CloudDatabase.withOperationGroup(db) {
+                db.withTransaction {
+                    if (id != series.id) eventDao.get(id)?.let { eventDao.delete(it) }
+                    eventDao.update(series)
+                }
+            }
+        }
+    }
+
+    class MovedEvent(val eventId: Long, val undo: suspend () -> Unit)
 
     /** Marks one occurrence of a task as done or not done. */
     suspend fun setCompleted(eventId: Long, occurrenceDate: LocalDate, done: Boolean) {

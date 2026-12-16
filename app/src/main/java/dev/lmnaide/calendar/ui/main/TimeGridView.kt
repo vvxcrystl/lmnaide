@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -45,6 +46,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
@@ -54,6 +58,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.rotate
@@ -61,6 +66,7 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
@@ -68,6 +74,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import dev.lmnaide.calendar.data.Recurrence
+import dev.lmnaide.calendar.domain.EditScope
 import dev.lmnaide.calendar.domain.EventIndex
 import dev.lmnaide.calendar.domain.Occurrence
 import dev.lmnaide.calendar.ui.common.DayNumber
@@ -75,12 +83,18 @@ import dev.lmnaide.calendar.ui.common.EventBar
 import dev.lmnaide.calendar.ui.common.Fmt
 import dev.lmnaide.calendar.ui.common.GridEventBlock
 import dev.lmnaide.calendar.ui.common.Motion
+import dev.lmnaide.calendar.ui.common.OptionsDialog
 import dev.lmnaide.calendar.ui.common.rememberLastNonNull
 import java.time.DayOfWeek
+import java.time.Duration
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
+import kotlin.math.floor
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -105,6 +119,7 @@ fun TimeGridView(
     onOpenDay: (LocalDate) -> Unit,
     onCreateAt: (LocalDateTime) -> Unit,
     onCreateRange: (start: LocalDateTime, end: LocalDateTime) -> Unit,
+    onMoveEvent: (Occurrence, start: LocalDateTime, EditScope?) -> Unit,
     defaultMinutes: Int,
 ) {
     val today = now.toLocalDate()
@@ -129,6 +144,32 @@ fun TimeGridView(
     var allDayExpanded by rememberSaveable { mutableStateOf(false) }
     LaunchedEffect(pagerState.settledPage) { draftSlot = null }
 
+    // Hold an event to pick it up, then drag it to another time or day on the page.
+    var drag by remember { mutableStateOf<EventDrag?>(null) }
+    val hourPx = with(density) { HourHeight.toPx() }
+    val drop: (EventDrag) -> Unit = { d ->
+        val start = d.start(hourPx)
+        if (start == d.occurrence.start) {
+            drag = null
+        } else {
+            d.dropped = start
+            // A repeating event asks which events to move first; the preview waits at the new time.
+            if (d.occurrence.event.recurrence == Recurrence.NONE) {
+                d.committed = true
+                onMoveEvent(d.occurrence, start, null)
+            }
+        }
+    }
+    // The preview stays at the new time until the saved event replaces it.
+    val committed = drag?.takeIf { it.committed }
+    LaunchedEffect(index) { if (drag?.committed == true) drag = null }
+    LaunchedEffect(committed) {
+        if (committed == null) return@LaunchedEffect
+        delay(1_000)
+        if (drag === committed) drag = null
+    }
+    DragAutoScroll(drag?.takeIf { it.dropped == null }, scroll)
+
     HorizontalPager(state = pagerState, key = { it }) { page ->
         val range = paging.rangeOf(page)
         val dates = remember(range) { (0 until days).map { range.start.plusDays(it.toLong()) } }
@@ -152,7 +193,67 @@ fun TimeGridView(
             defaultMinutes = defaultMinutes,
             onOpenEvent = onOpenEvent,
             onOpenDay = onOpenDay,
+            drag = drag,
+            onPickUp = { drag = it },
+            onDrop = drop,
+            onCancelDrag = { if (drag === it) drag = null },
         )
+    }
+
+    drag?.takeIf { it.dropped != null && !it.committed }?.let { d ->
+        OptionsDialog(
+            title = "Move recurring event",
+            options = EditScope.entries,
+            selected = null,
+            label = { it.label },
+            onSelect = { scope ->
+                d.committed = true
+                onMoveEvent(d.occurrence, d.dropped!!, scope)
+            },
+            onDismiss = { if (!d.committed) drag = null },
+        )
+    }
+}
+
+/** An event picked up in the hour grid. [grabY] and [y] are pixels from the top of the grid. */
+@Stable
+private class EventDrag(val occurrence: Occurrence, val fromDate: LocalDate, val grabY: Float) {
+    var toDate by mutableStateOf(fromDate)
+    var y by mutableFloatStateOf(grabY)
+
+    /** The new start once the event is let go somewhere new. */
+    var dropped by mutableStateOf<LocalDateTime?>(null)
+
+    /** Set when the move has been handed off to be saved. */
+    var committed by mutableStateOf(false)
+
+    fun start(hourPx: Float): LocalDateTime = dropped ?: dropStart(
+        occurrence.start,
+        ChronoUnit.DAYS.between(fromDate, toDate),
+        ((y - grabY) / hourPx * 60).roundToInt(),
+        SELECT_STEP,
+    )
+}
+
+/** Scrolls the grid while a held event is near its top or bottom edge, so it can go to any hour. */
+@Composable
+private fun DragAutoScroll(drag: EventDrag?, scroll: ScrollState) {
+    val density = LocalDensity.current
+    LaunchedEffect(drag) {
+        val d = drag ?: return@LaunchedEffect
+        val edge = with(density) { 48.dp.toPx() }
+        val fastest = with(density) { 12.dp.toPx() }
+        val bottom = with(density) { (HourHeight * 24).toPx() }
+        while (true) {
+            withFrameNanos { }
+            val inView = d.y - scroll.value
+            val speed = when {
+                inView < edge -> -fastest * ((edge - inView) / edge).coerceAtMost(1f)
+                inView > scroll.viewportSize - edge -> fastest * ((inView - scroll.viewportSize + edge) / edge).coerceAtMost(1f)
+                else -> 0f
+            }
+            if (speed != 0f) d.y = (d.y + scroll.scrollBy(speed)).coerceIn(0f, bottom)
+        }
     }
 }
 
@@ -174,6 +275,10 @@ private fun TimeGridPage(
     defaultMinutes: Int,
     onOpenEvent: (Occurrence) -> Unit,
     onOpenDay: (LocalDate) -> Unit,
+    drag: EventDrag?,
+    onPickUp: (EventDrag) -> Unit,
+    onDrop: (EventDrag) -> Unit,
+    onCancelDrag: (EventDrag) -> Unit,
 ) {
     val laneItems = remember(occurrences, dates) {
         assignLanes(occurrences.filter { it.inAllDayLane }, dates.first(), dates.size)
@@ -194,42 +299,113 @@ private fun TimeGridPage(
                 .padding(bottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()),
         ) {
             HourGutter(use24h)
-            Row(
+            Box(
                 Modifier
                     .weight(1f)
-                    .height(HourHeight * 24)
-                    .drawBehind {
-                        val hour = HourHeight.toPx()
-                        for (h in 1 until 24) {
-                            drawLine(lineColor, Offset(0f, h * hour), Offset(size.width, h * hour), 1.dp.toPx())
-                        }
-                        for (d in 1 until dates.size) {
-                            val x = size.width * d / dates.size
-                            drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
-                        }
-                    },
+                    .height(HourHeight * 24),
             ) {
-                dates.forEach { date ->
-                    DayColumn(
-                        date = date,
-                        occurrences = timedByDay.getValue(date),
-                        isToday = date == today,
-                        now = now,
-                        use24h = use24h,
-                        draftSlot = draftSlot?.takeIf { it.toLocalDate() == date },
-                        onSlotTap = onSlotTap,
-                        onCreateAt = onCreateAt,
-                        onSelectStart = onSelectStart,
-                        onCreateRange = onCreateRange,
-                        defaultMinutes = defaultMinutes,
-                        onOpenEvent = onOpenEvent,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight(),
-                    )
+                Row(
+                    Modifier
+                        .fillMaxSize()
+                        .drawBehind {
+                            val hour = HourHeight.toPx()
+                            for (h in 1 until 24) {
+                                drawLine(lineColor, Offset(0f, h * hour), Offset(size.width, h * hour), 1.dp.toPx())
+                            }
+                            for (d in 1 until dates.size) {
+                                val x = size.width * d / dates.size
+                                drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
+                            }
+                        },
+                ) {
+                    dates.forEach { date ->
+                        DayColumn(
+                            date = date,
+                            occurrences = timedByDay.getValue(date),
+                            isToday = date == today,
+                            now = now,
+                            use24h = use24h,
+                            draftSlot = draftSlot?.takeIf { it.toLocalDate() == date },
+                            onSlotTap = onSlotTap,
+                            onCreateAt = onCreateAt,
+                            onSelectStart = onSelectStart,
+                            onCreateRange = onCreateRange,
+                            defaultMinutes = defaultMinutes,
+                            onOpenEvent = onOpenEvent,
+                            pageDates = dates.first()..dates.last(),
+                            drag = drag,
+                            onPickUp = onPickUp,
+                            onDrop = onDrop,
+                            onCancelDrag = onCancelDrag,
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight(),
+                        )
+                    }
                 }
+                if (drag != null) DragPreview(drag, dates, now, use24h)
             }
         }
+    }
+}
+
+/** The held event at its new time, with the new time above it. */
+@Composable
+private fun DragPreview(drag: EventDrag, dates: List<LocalDate>, now: LocalDateTime, use24h: Boolean) {
+    val hourPx = with(LocalDensity.current) { HourHeight.toPx() }
+    val start = drag.start(hourPx)
+    val end = start.plus(Duration.between(drag.occurrence.start, drag.occurrence.end))
+    val moved = drag.occurrence.copy(start = start, end = end)
+    val haptics = LocalHapticFeedback.current
+    LaunchedEffect(start) {
+        if (drag.dropped == null && start != drag.occurrence.start) haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+    }
+    BoxWithConstraints(Modifier.fillMaxSize()) {
+        val columnWidth = maxWidth / dates.size
+        val compact = columnWidth < 64.dp
+        val segments = dates.withIndex().filter { moved.occursOn(it.value) }.map { (i, date) -> i to layoutDay(listOf(moved), date).single() }
+        val timeText = if (moved.isTask || compact) Fmt.time(start.toLocalTime(), use24h) else Fmt.timeRange(start.toLocalTime(), end.toLocalTime(), use24h)
+        segments.forEach { (i, p) ->
+            val height = minutesToDp(p.endMin - p.startMin)
+            GridEventBlock(
+                occurrence = moved,
+                timeText = timeText,
+                height = height,
+                now = now,
+                onClick = {},
+                compact = compact,
+                modifier = Modifier
+                    .offset(x = columnWidth * i, y = minutesToDp(p.startMin))
+                    .width(columnWidth)
+                    .height(height)
+                    .padding(start = 1.dp, end = 2.dp, bottom = 1.dp)
+                    // Sets the held event apart from the events it passes over.
+                    .border(2.dp, MaterialTheme.colorScheme.surface, RoundedCornerShape(if (compact) 6.dp else 8.dp)),
+            )
+        }
+        val (column, first) = segments.firstOrNull() ?: return@BoxWithConstraints
+        val labelHeight = 24.dp
+        val above = minutesToDp(first.startMin) - labelHeight - 4.dp
+        val labelY = if (above >= 0.dp) above else minutesToDp(first.endMin) + 4.dp
+        val labelX = columnWidth * column
+        Text(
+            if (moved.isTask) Fmt.time(start.toLocalTime(), use24h) else Fmt.timeRange(start.toLocalTime(), end.toLocalTime(), use24h),
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onPrimary,
+            maxLines = 1,
+            modifier = Modifier
+                // Starts over the held event's column but stays on screen at the right edge.
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0))
+                    layout(constraints.maxWidth, placeable.height) {
+                        placeable.place(labelX.roundToPx().coerceAtMost(constraints.maxWidth - placeable.width).coerceAtLeast(0), 0)
+                    }
+                }
+                .offset(y = labelY)
+                .height(labelHeight)
+                .background(MaterialTheme.colorScheme.primary, CircleShape)
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+        )
     }
 }
 
@@ -370,6 +546,11 @@ private fun DayColumn(
     onCreateRange: (LocalDateTime, LocalDateTime) -> Unit,
     defaultMinutes: Int,
     onOpenEvent: (Occurrence) -> Unit,
+    pageDates: ClosedRange<LocalDate>,
+    drag: EventDrag?,
+    onPickUp: (EventDrag) -> Unit,
+    onDrop: (EventDrag) -> Unit,
+    onCancelDrag: (EventDrag) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     // Press and hold, then drag, to pick a stretch of time in 15-minute steps.
@@ -379,6 +560,10 @@ private fun DayColumn(
     val currentPlaced by rememberUpdatedState(placed)
     val currentDefaultMinutes by rememberUpdatedState(defaultMinutes)
     val currentDraftSlot by rememberUpdatedState(draftSlot)
+    val currentPageDates by rememberUpdatedState(pageDates)
+    val currentOnPickUp by rememberUpdatedState(onPickUp)
+    val currentOnDrop by rememberUpdatedState(onDrop)
+    val currentOnCancelDrag by rememberUpdatedState(onCancelDrag)
     BoxWithConstraints(
         modifier
             .pointerInput(date) {
@@ -392,17 +577,23 @@ private fun DayColumn(
                 val lastSlot = 24 * 60 / SELECT_STEP - 1
                 var anchor = 0
                 var dragged = false
+                var moving: EventDrag? = null
+                // Short blocks catch a hold anywhere in a touch-target-tall band around them.
+                val reach = (48.dp.toPx() / HourHeight.toPx() * 60).toInt()
                 detectDragGesturesAfterLongPress(
                     onDragStart = { offset ->
-                        // Holding an event leaves it alone; only empty time starts a selection.
                         val minute = minuteAt(offset.y)
-                        val onEvent = currentPlaced.any { p ->
-                            val width = size.width.toFloat() / p.columns
-                            minute in p.startMin until p.endMin && offset.x >= width * p.column && offset.x < width * (p.column + p.span)
-                        }
                         // The tapped "New event" box is tapped, not held.
                         val onDraft = currentDraftSlot?.let { minute / 60 == it.hour } == true
-                        if (onEvent || onDraft) return@detectDragGesturesAfterLongPress
+                        if (onDraft) return@detectDragGesturesAfterLongPress
+                        // Holding an event picks it up; holding empty time starts a selection.
+                        val picked = currentPlaced.pickAt(offset.x, size.width.toFloat(), minute, reach)
+                        if (picked != null) {
+                            moving = EventDrag(picked.occurrence, date, offset.y).also(currentOnPickUp)
+                            onSelectStart()
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            return@detectDragGesturesAfterLongPress
+                        }
                         anchor = minute / SELECT_STEP
                         dragged = false
                         // Until you drag, the selection is the usual event length.
@@ -412,6 +603,14 @@ private fun DayColumn(
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                     },
                     onDrag = { change, _ ->
+                        moving?.let { m ->
+                            change.consume()
+                            val column = floor(change.position.x / size.width).toLong()
+                            val pageDates = currentPageDates
+                            m.toDate = date.plusDays(column).coerceIn(pageDates.start, pageDates.endInclusive)
+                            m.y = change.position.y.coerceIn(0f, size.height.toFloat())
+                            return@detectDragGesturesAfterLongPress
+                        }
                         if (selection == null) return@detectDragGesturesAfterLongPress
                         change.consume()
                         val slot = minuteAt(change.position.y) / SELECT_STEP
@@ -419,13 +618,22 @@ private fun DayColumn(
                         if (dragged) selection = minOf(anchor, slot)..maxOf(anchor, slot)
                     },
                     onDragEnd = {
+                        moving?.let { m ->
+                            moving = null
+                            currentOnDrop(m)
+                            return@detectDragGesturesAfterLongPress
+                        }
                         selection?.let { slots ->
                             val day = date.atStartOfDay()
                             onCreateRange(day.plusMinutes(slots.first * SELECT_STEP.toLong()), day.plusMinutes((slots.last + 1) * SELECT_STEP.toLong()))
                         }
                         selection = null
                     },
-                    onDragCancel = { selection = null },
+                    onDragCancel = {
+                        moving?.let(currentOnCancelDrag)
+                        moving = null
+                        selection = null
+                    },
                 )
             },
     ) {
@@ -439,13 +647,16 @@ private fun DayColumn(
                 timeText = if (compact) Fmt.time(start, use24h) else Fmt.timeRange(start, p.occurrence.end.toLocalTime(), use24h),
                 height = height,
                 now = now,
-                onClick = { onOpenEvent(p.occurrence) },
+                // Letting go of a held event without moving it doesn't open it.
+                onClick = { if (drag == null) onOpenEvent(p.occurrence) },
                 compact = compact,
                 modifier = Modifier
                     .offset(x = columnWidth * p.column, y = minutesToDp(p.startMin))
                     .width(columnWidth * p.span)
                     .height(height)
-                    .padding(start = 1.dp, end = 2.dp, bottom = 1.dp),
+                    .padding(start = 1.dp, end = 2.dp, bottom = 1.dp)
+                    // A held event leaves a faint copy where it was.
+                    .alpha(if (drag?.occurrence?.key == p.occurrence.key) 0.35f else 1f),
             )
         }
 
