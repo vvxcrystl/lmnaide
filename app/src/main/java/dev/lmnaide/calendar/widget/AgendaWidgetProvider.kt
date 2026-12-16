@@ -20,6 +20,7 @@ import dev.lmnaide.calendar.container
 import dev.lmnaide.calendar.data.Importance
 import androidx.compose.ui.graphics.toArgb
 import dev.lmnaide.calendar.ui.theme.AppTheme
+import dev.lmnaide.calendar.domain.EventIndex
 import dev.lmnaide.calendar.domain.Occurrence
 import dev.lmnaide.calendar.domain.RecurrenceExpander
 import dev.lmnaide.calendar.ui.common.Fmt
@@ -134,7 +135,8 @@ internal suspend fun loadRows(context: Context): List<AgendaRow> {
     val occurrences = context.container.repository.getAllEvents().flatMap { event ->
         val calendar = calendars[event.calendarId] ?: return@flatMap emptyList()
         RecurrenceExpander.expand(event, event.displayColor(calendar.color), calendar.name, today, today.plusDays(30))
-    }.filter { !it.completed && (!it.isTask || settings.showTasks) && (it.allDay || it.end >= LocalDateTime.now() || it.isTask) }.sortedBy { it.start }
+    }.filter { !it.completed && (!it.isTask || settings.showTasks) && (it.allDay || it.end >= LocalDateTime.now() || it.isTask) }
+        .sortedWith(compareBy<Occurrence> { maxOf(today, it.startDate) }.then(EventIndex.OccurrenceOrder))
     val rows = mutableListOf<AgendaRow>()
     var previous: LocalDate? = null
     occurrences.take(100).forEach {
