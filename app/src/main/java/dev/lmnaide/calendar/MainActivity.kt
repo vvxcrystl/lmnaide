@@ -109,6 +109,9 @@ class MainActivity : ComponentActivity() {
                 calendarId = intent.getLongExtra("widget_calendar", 0L).takeIf { it != 0L },
             )
         }
+        if (intent.getBooleanExtra(EXTRA_OPEN_TASKS, false)) {
+            container.settings.update { it.copy(view = dev.lmnaide.calendar.data.CalendarView.TASKS) }
+        }
         val eventId = intent.getLongExtra(EXTRA_EVENT_ID, 0L)
         val link = EventLink(eventId, intent.getLongExtra(EXTRA_INSTANCE, 0L))
         if (eventId != 0L) pendingLink.value = link
@@ -149,6 +152,12 @@ class MainActivity : ComponentActivity() {
         private const val EXTRA_EVENT_ID = "event_id"
         private const val EXTRA_INSTANCE = "instance"
         private const val EXTRA_REMINDER_KEY = "reminder_key"
+        private const val EXTRA_OPEN_TASKS = "open_tasks"
+
+        fun tasksIntent(context: Context): Intent =
+            Intent(context, MainActivity::class.java)
+                .putExtra(EXTRA_OPEN_TASKS, true)
+                .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
 
         fun eventIntent(context: Context, eventId: Long, instanceId: Long, reminderKey: String? = null): Intent =
             Intent(context, MainActivity::class.java)

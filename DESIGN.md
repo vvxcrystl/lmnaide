@@ -63,7 +63,7 @@ Importance is the one place where color carries an urgency meaning, so these thr
 
 No importance is a valid state: an item with none shows no mark. An event with importance and no color of its own is filled with its importance color. Never use these three colors for anything else (for example as an error color or a decoration), and never show importance by color alone. It always comes with a label or a dedicated shape.
 
-Within each day, lists show High first, then Medium, Low and items with no importance. Within a level, all-day items come first, followed by timed items in start order. Schedule hides the current-time line when it would put an upcoming item above a past one.
+Within each day, lists show High first, then Medium, Low and items with no importance. Within a level, all-day items come first, followed by timed items in start order. Schedule always shows the current-time line on today, placed after the last started or all-day item.
 
 Grid blocks stay at their scheduled times. When events start together, the more important one takes the left column. In month and all-day rows, the more important item gets the higher available row on its start date.
 
@@ -124,7 +124,7 @@ Radius follows hierarchy: the denser and smaller the element, the tighter the co
 - **Overlapping events** sit side by side in columns, and widen into free columns to their right.
 - **Multi-day and all-day items** span across days as bars.
 - **Today** gets a filled primary circle behind the date. A selected date uses primaryContainer.
-- **Now line:** 2dp primary line with a 10dp dot, on today only. The line runs under event blocks so it never crosses a title; the dot sits on top.
+- **Now line:** 2dp primary line with a 10dp dot, on today only, drawn on top of event blocks.
 - **Compact mode:** grid columns narrower than 64dp switch to smaller text and show only the start time.
 - **Moving events:** hold a timed event to pick it up. Short events also catch a hold in a 48dp band around them. A faint copy stays where it was, and the held event follows your finger in 15-minute steps, across days on the same page, with its new time in a primary pill above it. The grid scrolls when you hold it near the top or bottom. Letting go less than 15 minutes from where it was changes nothing. A repeating event asks "Move recurring event" with the usual three choices, and every move shows "Event moved" or "Task moved" with Undo.
 
@@ -196,7 +196,7 @@ There's no create button in the drawer; creating starts from the FAB.
 
 ### Top app bar
 
-Menu button, then the period title ("October", "Sep – Oct", "Oct 2027") with a drop-down arrow that opens the mini month. Search and the today button (a rounded square showing today's date) sit on the right.
+Menu button, then the period title ("October", "Sep – Oct", "Oct 2027") with a drop-down arrow that opens the mini month. Search, the today button (a rounded square showing today's date), and the Tasks icon sit on the right.
 
 ### Editor
 
@@ -226,7 +226,7 @@ A RemoteViews agenda that matches the app without Compose:
 - 24dp-radius panel: `#F1F3F4` in light, `#303030` in dark. It follows the app's theme setting, not the launcher's.
 - A month title and a "+" shortcut in the header.
 - 42dp date badges, filled primary for today.
-- 12dp-radius cards tinted with the event's color, with contrasting text and an 18dp importance icon. Each task gets its own card with the open check circle in front of its title, and its time line reads "Task" or "Task, due 3 PM", as in Schedule.
+- 12dp-radius cards tinted with the event's color, with contrasting text and an 18dp importance icon. High-importance tasks each appear as a compact single-line slice with the open check circle (and inline due time if timed), while other pending tasks for the day collapse into a single compact "N pending tasks" slice that opens the Tasks view. When today has no open items, today's row still appears at the top with "Nothing planned for today".
 
 ## Motion
 
