@@ -1,23 +1,8 @@
 package dev.lmnaide.calendar.ui.main
 
-import androidx.compose.animation.core.animateFloatAsState
 import android.provider.Settings
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.remember
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.TextLayoutResult
-import kotlinx.coroutines.delay
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -30,27 +15,41 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.lmnaide.calendar.data.Recurrence
@@ -61,9 +60,10 @@ import dev.lmnaide.calendar.ui.common.AnimatedTaskCheck
 import dev.lmnaide.calendar.ui.common.Fmt
 import dev.lmnaide.calendar.ui.common.ImportanceDot
 import dev.lmnaide.calendar.ui.common.Motion
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import java.time.LocalDate
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 
 /** How long a ticked row stays in place, check filled and struck through, before it moves. */
 private const val HOLD_MS = 650L
@@ -75,7 +75,7 @@ fun TasksView(
     today: LocalDate,
     use24h: Boolean,
     onOpenTask: (Occurrence) -> Unit,
-    onToggleTask: (Occurrence) -> Unit,
+    onToggleTask: (Occurrence, Boolean) -> Unit,
 ) {
     // Null until the first list is built, so "Nothing to do" doesn't flash while it loads.
     val loaded by produceState<TaskList?>(null, index, today) {
@@ -86,17 +86,15 @@ fun TasksView(
     val ticked = remember { mutableStateMapOf<String, Boolean>() }
     var held by remember { mutableStateOf<TaskList?>(null) }
     var tickCount by remember { mutableIntStateOf(0) }
-    val holdMs = if (animationsOn()) HOLD_MS else 0L
+    val resolver = LocalContext.current.contentResolver
     LaunchedEffect(tickCount) {
         if (tickCount == 0) return@LaunchedEffect
-        delay(holdMs)
+        if (Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f) {
+            delay(HOLD_MS)
+        }
+        // Undo or sync may have changed the saved state while the animation was playing.
+        ticked.clear()
         held = null
-    }
-    // Drop a tick's override once the saved list shows it, so a slow save never flashes the old state.
-    LaunchedEffect(loaded, held) {
-        val saved = loaded
-        if (held != null || saved == null) return@LaunchedEffect
-        ticked.keys.filter { key -> saved.find(key)?.let { it.completed == ticked[key] } ?: true }.forEach(ticked::remove)
     }
     val tasks = held ?: loaded ?: return
     var showCompleted by rememberSaveable { mutableStateOf(false) }
@@ -111,7 +109,7 @@ fun TasksView(
         ticked[task.key] = !wasDone
         tickCount++
         haptics.performHapticFeedback(if (wasDone) HapticFeedbackType.ToggleOff else HapticFeedbackType.Confirm)
-        onToggleTask(task.withCompleted(wasDone))
+        onToggleTask(task, !wasDone)
     }
 
     val todayOpen = tasks.upcoming.firstOrNull { it.first == today }?.second.orEmpty()
@@ -160,26 +158,6 @@ fun TasksView(
             }
         }
     }
-}
-
-private fun TaskList.find(key: String): Occurrence? =
-    overdue.find { it.key == key }
-        ?: upcoming.firstNotNullOfOrNull { (_, day) -> day.find { it.key == key } }
-        ?: completed.find { it.key == key }
-
-/** This occurrence as if its done state were [done], so the toggle flips it the right way while a tick is held. */
-private fun Occurrence.withCompleted(done: Boolean): Occurrence {
-    if (completed == done) return this
-    val day = startDate.toEpochDay()
-    val completions = if (done) event.completions + day else event.completions - day
-    return copy(event = event.copy(completions = completions))
-}
-
-/** False when system animations are turned off, so ticked rows move at once. */
-@Composable
-private fun animationsOn(): Boolean {
-    val resolver = LocalContext.current.contentResolver
-    return remember(resolver) { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) > 0f }
 }
 
 /** Rows slide into place when a tick moves a task to another section. */

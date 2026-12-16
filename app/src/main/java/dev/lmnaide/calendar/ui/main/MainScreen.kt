@@ -297,12 +297,11 @@ fun MainScreen(
                                     today = today,
                                     use24h = settings.use24Hour,
                                     onOpenTask = openEvent,
-                                    onToggleTask = { task ->
-                                        val done = !task.completed
+                                    onToggleTask = { task, done ->
                                         viewModel.setTaskCompleted(task, done)
                                         // A ticked task leaves its date for the folded Completed section, so offer a way back.
+                                        snackbars.currentSnackbarData?.dismiss()
                                         if (done) scope.launch {
-                                            snackbars.currentSnackbarData?.dismiss()
                                             val result = snackbars.showSnackbar("Task completed", actionLabel = "Undo", duration = SnackbarDuration.Short)
                                             if (result == SnackbarResult.ActionPerformed) viewModel.setTaskCompleted(task, false)
                                         }
