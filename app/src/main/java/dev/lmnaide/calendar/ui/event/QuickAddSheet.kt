@@ -135,7 +135,8 @@ fun QuickAddSheet(
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val calendars by viewModel.calendars.collectAsStateWithLifecycle()
     val history by viewModel.history.collectAsStateWithLifecycle()
-    val today = rememberNow().toLocalDate()
+    val now = rememberNow()
+    val today = now.toLocalDate()
 
     var peopleJson by rememberSaveable { mutableStateOf("[]") }
     val people = remember(peopleJson) { Converters().stringToPeople(peopleJson) }
@@ -143,8 +144,8 @@ fun QuickAddSheet(
     // Null until a chip is tapped; until then the wording decides.
     var taskChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
     val isTask = taskChoice ?: SmartEventParser.looksLikeTask(input)
-    val result = remember(input, today, isTask, defaultDate) {
-        SmartEventParser.parse(input, today, settings.defaultDurationMinutes, task = isTask, defaultDate = defaultDate)
+    val result = remember(input, now, isTask, defaultDate) {
+        SmartEventParser.parse(input, today, settings.defaultDurationMinutes, task = isTask, defaultDate = defaultDate, now = now)
     }
     val draft = (result as? SmartEventResult.Success)?.event
     val validDates = draft?.let {

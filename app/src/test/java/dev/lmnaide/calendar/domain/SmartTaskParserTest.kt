@@ -72,6 +72,41 @@ class SmartTaskParserTest {
         val relative = SmartEventParser.parse("Call doctor by 5pm tomorrow", today, task = true, defaultDate = open) as SmartEventResult.Success
         assertEquals(today.plusDays(1), relative.event.start.toLocalDate())
     }
+    @Test fun relativeAliasesAndTimes() {
+        val now = LocalDateTime.of(2026, 10, 8, 22, 30)
+        fun taskNow(text: String): SmartEventDraft {
+            val result = SmartEventParser.parse(text, today, task = true, now = now)
+            assertTrue("$text: $result", result is SmartEventResult.Success)
+            return (result as SmartEventResult.Success).event
+        }
+        fun checkTask(text: String, title: String, due: String) {
+            val draft = taskNow(text)
+            assertEquals(title, draft.title)
+            assertEquals(LocalDateTime.parse(due), draft.start)
+            assertEquals(draft.start, draft.end)
+            assertFalse(draft.allDay)
+        }
+        val dayTask = taskNow("Pay rent in a day")
+        assertEquals("Pay rent", dayTask.title)
+        assertEquals(LocalDateTime.of(2026, 10, 9, 0, 0), dayTask.start)
+        assertEquals(dayTask.start.plusDays(1), dayTask.end)
+        assertTrue(dayTask.allDay)
+        val weekTask = taskNow("Pay rent in one week")
+        assertEquals(LocalDateTime.of(2026, 10, 15, 0, 0), weekTask.start)
+        assertTrue(weekTask.allDay)
+        checkTask("Call mom in an hour", "Call mom", "2026-10-08T23:30")
+        checkTask("Call mom in 30 minutes", "Call mom", "2026-10-08T23:00")
+        checkTask("Call mom in 1 hour", "Call mom", "2026-10-08T23:30")
+        checkTask("Call mom in 90 mins", "Call mom", "2026-10-09T00:00")
+        listOf("Call mom tomorrow in an hour", "Call mom in an hour at 3pm").forEach {
+            assertTrue("Should clarify: $it", SmartEventParser.parse(it, today, task = true, now = now) is SmartEventResult.NeedsDetails)
+        }
+        val cafe = taskNow("Lunch in a cafe tomorrow")
+        assertEquals("Lunch in a cafe", cafe.title)
+        assertEquals(LocalDateTime.of(2026, 10, 9, 0, 0), cafe.start)
+        assertTrue(cafe.allDay)
+        checkTask("Meeting in a room at 3pm", "Meeting in a room", "2026-10-08T15:00")
+    }
     @Test fun bareDueHoursGuessAmOrPm() {
         assertEquals(LocalDateTime.of(2026,10,8,9,0), task("Call doctor by 9 today").start)
         assertEquals(LocalDateTime.of(2026,10,9,17,0), task("Pay rent by 5 tomorrow").start)
