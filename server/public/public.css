@@ -15,3 +15,6 @@
 .public-calendar .column { cursor: default; }
 .detail-calendar-actions { padding: 8px 0 0 36px; }
 .detail-calendar-actions p { margin-top: 4px; }
+.subscribe-actions { padding: 8px 12px 0 16px; }
+.subscribe-actions p { margin-top: 4px; }
+.subscribe-actions .calendar-primary { padding: 0 16px 0 14px; white-space: nowrap; }

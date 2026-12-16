@@ -6,6 +6,7 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.Month
+import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
@@ -63,6 +64,7 @@ object SmartEventParser {
         defaultDurationMinutes: Int = 60,
         task: Boolean = false,
         defaultDate: LocalDate = today,
+        now: LocalDateTime = today.atTime(LocalTime.now()),
     ): SmartEventResult {
         if (input.isBlank()) return problem("Describe an event, including a date or time.")
         if (input.length > 500) return problem("Keep the event description under 500 characters.")
@@ -128,7 +130,7 @@ object SmartEventParser {
                 if (firstTime.isEmpty()) "" else " from $firstTime to $lastTime ").trim()
         }
         val datePrefix = if (task) "(?:on|at|by)" else "(?:on|at)"
-        val datePattern = regex("\\b(?:$datePrefix\\s+)?(?:the\\s+)?(the day after tomorrow|day after tomorrow|tomorrow|today|in\\s+\\d+\\s+(?:days?|weeks?)|\\d{4}-\\d{2}-\\d{2}|(?:next\\s+)?(?:$dayNames)|(?:$monthNames)\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}(?:st|nd|rd|th))\\b")
+        val datePattern = regex("\\b(?:$datePrefix\\s+)?(?:the\\s+)?(the day after tomorrow|day after tomorrow|tomorrow|today|in\\s+(?:\\d+|a|an|one)\\s+(?:days?|weeks?)(?![\\w'-])|\\d{4}-\\d{2}-\\d{2}|(?:next\\s+)?(?:$dayNames)|(?:$monthNames)\\s+\\d{1,2}(?:st|nd|rd|th)?(?:,?\\s+\\d{4})?|\\d{1,2}(?:st|nd|rd|th))\\b")
         // A concrete date refines casual relative wording, e.g. "tomorrow on the 23rd".
         val dateMatches = datePattern.findAll(text).toList()
         val explicitDates = dateMatches.filter {
@@ -202,7 +204,28 @@ object SmartEventParser {
                 remove(single)
             }
         }
-        if (regex("\\b(?:today|tomorrow|every|daily|weekly|monthly|yearly|next|in\\s+\\d+|for\\s+\\d+|at\\s+\\d|from\\s+\\d|am|pm|noon|midnight)\\b|\\d+:\\d+|\\d+\\s*(?:am|pm)\\b|\\b\\d{1,2}[/-]\\d{1,2}\\b").containsMatchIn(text)) {
+        val relativeMatch = regex("\\bin\\s+(\\d+|a|an|one)\\s+(minutes?|mins?|hours?|hrs?)(?![\\w'-])").find(text)
+        if (relativeMatch != null) {
+            if (date != null || startTime != null)
+                return problem("Use either a relative time or a specific date and time.")
+            val rest = text.substring(relativeMatch.range.last + 1)
+            if (regex("^,?\\s+(?:and\\s+)?(?:\\d+|a|an|one)\\s+(?:minutes?|mins?|hours?|hrs?)\\b").containsMatchIn(rest))
+                return problem("Use one amount, like “in 90 minutes”.")
+            val word = relativeMatch.groupValues[1].lowercase(Locale.US)
+            val amount = when (word) {
+                "a", "an", "one" -> 1L
+                else -> word.toLongOrNull() ?: return problem("That time is too far away. Use a date instead.")
+            }
+            if (amount < 1) return problem("Check the relative time.")
+            val hours = relativeMatch.groupValues[2].lowercase(Locale.US).startsWith("h")
+            if (amount > if (hours) 10080 / 60 else 10080) return problem("That time is too far away. Use a date instead.")
+            val offset = if (hours) amount * 60 else amount
+            val relativeStart = now.plusMinutes(offset).truncatedTo(ChronoUnit.MINUTES)
+            date = relativeStart.toLocalDate()
+            startTime = relativeStart.toLocalTime()
+            remove(relativeMatch)
+        }
+        if (regex("\\b(?:today|tomorrow|every|daily|weekly|monthly|yearly|next|in\\s+(?:\\d+|(?:a|an|one)\\s+(?:days?|weeks?|minutes?|mins?|hours?|hrs?))(?!['\\w-])|for\\s+\\d+|at\\s+\\d|from\\s+\\d|am|pm|noon|midnight)\\b|\\d+:\\d+|\\d+\\s*(?:am|pm)\\b|\\b\\d{1,2}[/-]\\d{1,2}\\b").containsMatchIn(text)) {
             return problem(if (task) "I couldn't read all the due-date details. Try “Call doctor by 9pm today”."
                 else "I couldn't read all the date or time details. Try “Work tomorrow from 3 to 5pm”.")
         }
@@ -235,7 +258,11 @@ object SmartEventParser {
         raw == "tomorrow" -> relativeDay.plusDays(1)
         raw == "today" -> relativeDay
         raw.startsWith("in ") -> {
-            val amount = raw.split(" ")[1].toLong()
+            val word = raw.split(" ")[1]
+            val amount = when (word) {
+                "a", "an", "one" -> 1L
+                else -> word.toLong()
+            }
             require(amount <= 36500)
             if (raw.contains("week")) reference.plusWeeks(amount) else reference.plusDays(amount)
         }

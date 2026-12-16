@@ -20,6 +20,7 @@ import dev.lmnaide.calendar.container
 import dev.lmnaide.calendar.data.Importance
 import androidx.compose.ui.graphics.toArgb
 import dev.lmnaide.calendar.ui.theme.AppTheme
+import dev.lmnaide.calendar.domain.EventIndex
 import dev.lmnaide.calendar.domain.Occurrence
 import dev.lmnaide.calendar.domain.RecurrenceExpander
 import dev.lmnaide.calendar.ui.common.Fmt
@@ -134,7 +135,8 @@ internal suspend fun loadRows(context: Context): List<AgendaRow> {
     val occurrences = context.container.repository.getAllEvents().flatMap { event ->
         val calendar = calendars[event.calendarId] ?: return@flatMap emptyList()
         RecurrenceExpander.expand(event, event.displayColor(calendar.color), calendar.name, today, today.plusDays(30))
-    }.filter { !it.completed && (!it.isTask || settings.showTasks) && (it.allDay || it.end >= LocalDateTime.now() || it.isTask) }.sortedBy { it.start }
+    }.filter { !it.completed && (!it.isTask || settings.showTasks) && (it.allDay || it.end >= LocalDateTime.now() || it.isTask) }
+        .sortedWith(compareBy<Occurrence> { maxOf(today, it.startDate) }.then(EventIndex.OccurrenceOrder))
     val rows = mutableListOf<AgendaRow>()
     var previous: LocalDate? = null
     occurrences.take(100).forEach {
@@ -188,14 +190,17 @@ internal fun rowView(context: Context, row: AgendaRow): RemoteViews {
     })
     val luminance = Color.red(color)*0.299 + Color.green(color)*0.587 + Color.blue(color)*0.114
     val text = if (luminance > 160) Color.BLACK else Color.WHITE
-    views.setTextViewText(R.id.widget_title, (if (occurrence.isTask) "☑  " else "") + occurrence.event.title.ifBlank { "(No title)" })
+    // Tasks get the app's open check circle, and the time line below starts with "Task".
+    views.setViewVisibility(R.id.widget_task, if (occurrence.isTask) View.VISIBLE else View.GONE)
+    views.setInt(R.id.widget_task, "setColorFilter", text)
+    views.setTextViewText(R.id.widget_title, occurrence.event.title.ifBlank { "(No title)" })
     views.setTextColor(R.id.widget_title, text)
     views.setTextColor(R.id.widget_time, text)
     val use24h = context.container.settings.settings.value.use24Hour
     views.setTextViewText(R.id.widget_time, when {
         !occurrence.isTask -> Fmt.occurrenceTime(occurrence, use24h)
-        occurrence.allDay -> "All day"
-        else -> Fmt.time(occurrence.start.toLocalTime(), use24h)
+        occurrence.allDay -> "Task"
+        else -> "Task, due ${Fmt.time(occurrence.start.toLocalTime(), use24h)}"
     })
     views.setOnClickFillInIntent(R.id.widget_row, MainActivity.eventIntent(context, occurrence.event.id, occurrence.instanceId))
     return views

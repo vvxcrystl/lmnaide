@@ -95,8 +95,7 @@ body.shared-page {
   fill: currentColor;
   stroke: none;
 }
-.calendar-split svg,
-.calendar-default-logo {
+.calendar-split svg {
   width: 18px;
   height: 18px;
   flex: none;
@@ -199,4 +198,10 @@ body.shared-page {
   align-self: flex-start;
   border-radius: 999px;
   text-decoration: none;
+}
+.calendar-primary .calendar-provider-mark {
+  width: 18px;
+  height: 18px;
+  font-size: 16px;
+  line-height: 18px;
 }

@@ -194,7 +194,6 @@ fun GridEventBlock(
                 horizontalArrangement = Arrangement.spacedBy(3.dp),
                 verticalAlignment = if (oneLine) Alignment.CenterVertically else Alignment.Top,
             ) {
-                if (occurrence.event.createdProgrammatically) ApiOriginTag(tint = content)
                 if (occurrence.isTask) {
                     TaskCheck(occurrence.completed, content, size = (titleSize + 1).dp * text.scale)
                 }
@@ -269,7 +268,6 @@ fun EventBar(
     ) {
         val text = chipText(maxHeight - 1.dp, fontSize + 2)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            if (occurrence.event.createdProgrammatically) ApiOriginTag(tint = content)
             if (occurrence.isTask) TaskCheck(occurrence.completed, content, size = fontSize.dp * text.scale)
             Text(
                 occurrence.titleText(),
@@ -342,7 +340,6 @@ fun EventCard(
                 )
             }
         }
-        if (occurrence.event.createdProgrammatically) ApiOriginTag(tint = content)
         occurrence.event.importance?.let { ImportanceDot(it, content, Modifier.padding(start = 8.dp), size = 12.dp) }
     }
 }

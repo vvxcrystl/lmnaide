@@ -20,45 +20,56 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import dev.lmnaide.calendar.container
-import dev.lmnaide.calendar.reminders.ClockAlarmResult
+import dev.lmnaide.calendar.reminders.ClockAlarmController
+import dev.lmnaide.calendar.reminders.ClockAlarmPolicy
+import dev.lmnaide.calendar.reminders.ClockAlarmStatus
+import dev.lmnaide.calendar.reminders.ClockBatch
 import dev.lmnaide.calendar.ui.EventLink
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * Asks Clock for a high-importance item's alarm and returns what to tell the user, or null when
- * there's nothing worth saying. Low and medium items come back INELIGIBLE and stay silent. Clock
- * gives no result back, so REQUESTED means the request went out, not that an alarm exists.
+ * Starts sending Clock the high-importance alarms due within a day, then returns what to tell the user, or
+ * null when there's nothing worth saying. [link] is the item just saved or viewed, so the message
+ * can explain when its own alarms go to Clock. Clock gives no result back, so "added" means the
+ * request went out, not that an alarm exists.
  *
- * Call it while the app is in front. [edited] notes that an alarm from before an edit stays in Clock.
+ * Call it while the app is in front. [edited] notes that alarms from before an edit stay in Clock.
+ * [manual] is a tap on the event page's button, which deserves an answer even when nothing changed.
  */
-suspend fun requestClockAlarm(context: Context, link: EventLink, edited: Boolean = false, manual: Boolean = false): String? =
-    clockAlarmMessage(context.container.clockAlarms.request(context, link.eventId, link.instanceId), edited, manual)
+suspend fun sendClockAlarms(context: Context, link: EventLink? = null, edited: Boolean = false, manual: Boolean = false): String? {
+    val controller = context.container.clockAlarms
+    var batch = controller.addDue(context)
+    if (manual && batch.sent == 0 && batch.waiting > 0 && !batch.unavailable) {
+        delay(ClockAlarmController.CLOCK_GAP_MS)
+        batch = controller.addDue(context)
+    }
+    val statuses = link?.let { controller.alarmsFor(it.eventId, it.instanceId).map { alarm -> ClockAlarmPolicy.status(alarm) } }.orEmpty()
+    return clockAlarmMessage(batch, statuses, edited, manual)
+}
 
 /** After saving a formerly high-importance item at a lower level. Clock doesn't follow edits. */
-const val CLOCK_ALARM_DROPPED_MESSAGE = "If Clock has an alarm for this event, delete it in Clock too."
+const val CLOCK_ALARM_DROPPED_MESSAGE = "If Clock has alarms for this event, delete them in Clock too."
 
 /** Uses the application context, so the toast outlives an activity that finishes right after saving. */
 fun showClockAlarmMessage(context: Context, message: String) {
     Toast.makeText(context.applicationContext, message, Toast.LENGTH_LONG).show()
 }
 
-/** [manual] is a tap on the event page's Clock button, which deserves an answer even when nothing changed. */
-internal fun clockAlarmMessage(result: ClockAlarmResult, edited: Boolean, manual: Boolean): String? = when (result) {
-    ClockAlarmResult.REQUESTED ->
-        if (edited) "Sent a new alarm to Clock. Delete any older alarm for this event in Clock."
-        else "Sent an alarm 30 min before to Clock. Check Clock to confirm it."
-    ClockAlarmResult.ALREADY_REQUESTED -> if (manual) "Already sent to Clock. Check Clock for the alarm." else null
-    ClockAlarmResult.TOO_EARLY ->
-        "Too early for a Clock alarm. You'll get a notification to set it a day ahead, plus an in-app reminder 30 min before."
-    ClockAlarmResult.PAST -> if (manual) "The alarm time has passed." else null
-    ClockAlarmResult.INELIGIBLE -> null
-    ClockAlarmResult.UNSUPPORTED_TIME ->
-        "Clock can't safely use this time because of a clock change. The in-app reminder 30 min before still works."
-    ClockAlarmResult.UNAVAILABLE -> "Couldn't reach a Clock app. You'll still get an in-app reminder 30 min before."
+/** [statuses] are the saved or viewed item's alarms; empty when there's no such item or it isn't high importance. */
+internal fun clockAlarmMessage(batch: ClockBatch, statuses: List<ClockAlarmStatus>, edited: Boolean, manual: Boolean): String? = when {
+    batch.unavailable && (manual || statuses.isNotEmpty()) -> "Couldn't reach a Clock app. lmnaide's own reminders still work."
+    batch.sent > 0 && (manual || statuses.isNotEmpty()) -> (if (batch.waiting == 0) "Added an alarm to Clock." else "Adding ${batch.sent + batch.waiting} alarms to Clock.") +
+        if (edited && statuses.isNotEmpty()) " Delete any older alarms for this event in Clock." else ""
+    ClockAlarmStatus.TOO_EARLY in statuses -> "Clock gets this event's alarms a day ahead."
+    ClockAlarmStatus.UNSUPPORTED_TIME in statuses -> "Clock can't use one of this event's alarm times because of a clock change. lmnaide's own reminder still works."
+    manual && batch.waiting > 0 -> "Clock is still finishing the previous alarm. Try again in a moment."
+    manual && batch.waiting == 0 && ClockAlarmStatus.READY in statuses -> "Already added to Clock. Check Clock for the alarm."
+    else -> null
 }
 
 /**
- * Returns a function that asks Clock for an alarm after a save. It runs in the activity's scope,
+ * Returns a function that sends Clock alarms after a save. It runs in the activity's scope,
  * so it keeps going when the screen that saved closes right away.
  */
 @Composable
@@ -68,7 +79,7 @@ fun rememberClockAlarmRequester(): (link: EventLink, edited: Boolean) -> Unit {
         val activity = context.findActivity()
         val requester: (EventLink, Boolean) -> Unit = { link, edited ->
             activity?.lifecycleScope?.launch {
-                requestClockAlarm(activity, link, edited)?.let { showClockAlarmMessage(activity, it) }
+                sendClockAlarms(activity, link, edited)?.let { showClockAlarmMessage(activity, it) }
             }
         }
         requester
@@ -86,8 +97,8 @@ fun ClockAlarmNote(modifier: Modifier = Modifier) {
             modifier = Modifier.padding(top = 1.dp).size(14.dp),
         )
         Text(
-            "Sends Clock an alarm 30 min before once it's within a day. Further out, a notification asks you to set it. " +
-                "Clock won't follow later edits, so change or delete the alarm there.",
+            "Adds Clock alarms 30 min before and at each notification time, a day ahead. " +
+                "Clock won't follow later edits, so change or delete alarms there.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

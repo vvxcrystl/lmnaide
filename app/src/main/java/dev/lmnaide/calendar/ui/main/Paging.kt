@@ -113,6 +113,7 @@ internal fun assignLanes(occurrences: List<Occurrence>, firstDay: LocalDate, day
         }
         .sortedWith(
             compareBy<Triple<Occurrence, Int, Int>> { it.second }
+                .thenBy { EventIndex.importanceRank(it.first) }
                 .thenBy { !it.first.inAllDayLane }
                 .thenByDescending { it.third - it.second }
                 .thenComparator { a, b -> EventIndex.OccurrenceOrder.compare(a.first, b.first) },

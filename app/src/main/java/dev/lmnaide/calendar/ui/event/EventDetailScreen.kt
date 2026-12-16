@@ -14,7 +14,6 @@ import androidx.compose.material.icons.outlined.Alarm
 import androidx.compose.material3.TextButton
 import androidx.compose.foundation.layout.offset
 import androidx.compose.runtime.rememberCoroutineScope
-import dev.lmnaide.calendar.reminders.ClockAlarmPlan
 import dev.lmnaide.calendar.reminders.ClockAlarmStatus
 import dev.lmnaide.calendar.ui.common.rememberNow
 import kotlinx.coroutines.launch
@@ -249,10 +248,11 @@ fun EventDetailScreen(
             }
             if (event.importance == Importance.HIGH) {
                 val now = rememberNow()
-                val plan = remember(occurrence, now) { viewModel.clockAlarmPlan(occurrence) }
-                ClockAlarmRow(plan, settings.use24Hour, today) {
+                val revisions by viewModel.clockRevisions.collectAsStateWithLifecycle()
+                val alarms = remember(occurrence, now, revisions) { viewModel.clockAlarms(occurrence) }
+                ClockAlarmRow(alarms, settings.use24Hour, today) {
                     scope.launch {
-                        requestClockAlarm(context, EventLink(event.id, occurrence.instanceId), manual = true)
+                        sendClockAlarms(context, EventLink(event.id, occurrence.instanceId), manual = true)
                             ?.let { showClockAlarmMessage(context, it) }
                     }
                 }
@@ -347,7 +347,7 @@ fun EventDetailScreen(
                 ConfirmDialog(
                     title = "Delete event?",
                     text = "“${event.title.ifBlank { "(No title)" }}” will be removed from your calendar." +
-                        if (event.importance == Importance.HIGH) " If Clock has an alarm for it, delete that in Clock too." else "",
+                        if (event.importance == Importance.HIGH) " If Clock has alarms for it, delete them in Clock too." else "",
                     confirmLabel = "Delete",
                     onConfirm = { viewModel.delete(occurrence, EditScope.ALL) },
                     onDismiss = { confirmDelete = false },
@@ -361,7 +361,7 @@ fun EventDetailScreen(
                     onSelect = {
                         viewModel.delete(occurrence, it)
                         if (event.importance == Importance.HIGH) {
-                            showClockAlarmMessage(context, "If Clock has an alarm for this event, delete it in Clock too.")
+                            showClockAlarmMessage(context, CLOCK_ALARM_DROPPED_MESSAGE)
                         }
                     },
                     onDismiss = { confirmDelete = false },
@@ -372,31 +372,37 @@ fun EventDetailScreen(
 }
 
 /**
- * Where the Clock alarm stands for a high-importance occurrence. Clock only takes a time of day, so
- * alarms more than a day out wait for a setup notification. Nothing shows once the time has passed.
+ * Where each Clock alarm stands for a high-importance occurrence. Clock only takes a time of day, so
+ * lmnaide sends each alarm a day ahead. Passed alarms aren't shown.
  */
 @Composable
-private fun ClockAlarmRow(plan: ClockAlarmPlan, use24h: Boolean, today: LocalDate, onSend: () -> Unit) {
-    val at = plan.alarmAt ?: return
-    val ready = plan.status == ClockAlarmStatus.READY
-    val unsupported = plan.status == ClockAlarmStatus.UNSUPPORTED_TIME
-    if (!ready && !unsupported && plan.status != ClockAlarmStatus.TOO_EARLY) return
-    val day = at.toLocalDate()
-    val time = Fmt.time(at.toLocalTime(), use24h) + if (day == today) "" else ", ${Fmt.dayMedium(day, today)}"
+private fun ClockAlarmRow(alarms: List<ClockAlarmState>, use24h: Boolean, today: LocalDate, onSend: () -> Unit) {
+    if (alarms.isEmpty()) return
     DetailRow(icon = Icons.Outlined.Alarm) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(if (unsupported) "No Clock alarm for $time" else "Clock alarm for $time", style = MaterialTheme.typography.bodyLarge)
+            alarms.forEach { (alarm, status, sent) ->
+                val day = alarm.at.toLocalDate()
+                val time = Fmt.time(alarm.at.toLocalTime(), use24h) + if (day == today) "" else ", ${Fmt.dayMedium(day, today)}"
+                Text("Clock alarm at $time", style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    when {
+                        status == ClockAlarmStatus.UNSUPPORTED_TIME -> "Clock can't use this time because of a clock change"
+                        status == ClockAlarmStatus.TOO_EARLY -> "Goes to Clock a day ahead"
+                        sent -> "Added to Clock"
+                        else -> "Not in Clock yet"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
             Text(
-                when {
-                    ready -> "Clock won't follow edits or deletes here. Change or delete the alarm in Clock."
-                    unsupported -> "Clock can't safely use this time because of a clock change. The in-app reminder 30 min before still works."
-                    else -> "Too far ahead for Clock. You'll get a notification a day before to set it."
-                },
+                "Clock won't follow edits or deletes here. Change or delete alarms in Clock.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
             )
-            if (ready) {
-                TextButton(onClick = onSend, modifier = Modifier.padding(top = 2.dp).offset(x = (-12).dp)) { Text("Send to Clock") }
+            if (alarms.any { it.status == ClockAlarmStatus.READY && !it.sent }) {
+                TextButton(onClick = onSend, modifier = Modifier.padding(top = 2.dp).offset(x = (-12).dp)) { Text("Add to Clock") }
             }
         }
     }

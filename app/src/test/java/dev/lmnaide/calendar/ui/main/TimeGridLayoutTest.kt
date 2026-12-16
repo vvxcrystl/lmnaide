@@ -39,6 +39,26 @@ class TimeGridLayoutTest {
         })
     }
 
+    @Test fun holdPicksTheBlockUnderItOrAShortBlockNearby() {
+        val placed = layoutDay(listOf(occurrence(1, 600, 660), occurrence(2, 720, 735)), day)
+        assertEquals("1@", placed.pickAt(10f, 100f, 630, 50)?.occurrence?.key?.take(2))
+        // 12:00 to 12:15 stretches to 50 minutes of reach: 11:42 to 12:33.
+        assertEquals("2@", placed.pickAt(10f, 100f, 712, 50)?.occurrence?.key?.take(2))
+        assertEquals("2@", placed.pickAt(10f, 100f, 740, 50)?.occurrence?.key?.take(2))
+        assertNull(placed.pickAt(10f, 100f, 700, 50))
+        assertNull(placed.pickAt(10f, 100f, 760, 50))
+    }
+
+    @Test fun dropSnapsToStepsAndIgnoresSmallNudges() {
+        val start = day.atTime(15, 10)
+        assertEquals(start, dropStart(start, 0, 14, 15))
+        assertEquals(start, dropStart(start, 0, -14, 15))
+        assertEquals(day.atTime(16, 15), dropStart(start, 0, 62, 15))
+        assertEquals(day.atTime(15, 0), dropStart(start, 0, -15, 15))
+        // Moving to another day counts even without moving in time.
+        assertEquals(day.plusDays(2).atTime(15, 15), dropStart(start, 2, 0, 15))
+    }
+
     @Test fun matchesPreviousLayoutForRandomizedDenseDays() {
         val random = Random(731)
         repeat(150) {

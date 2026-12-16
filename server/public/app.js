@@ -11,7 +11,7 @@ import {
 import { parse as parseSmart, looksLikeTask, matchCalendar } from "./smart.js";
 import { defaultRecords } from "./holidays.js";
 import { publicCalendarRecords } from "./public.js";
-import { createCalendarActions } from "./calendar-actions.js";
+import { createCalendarActions, createSubscribeActions } from "./calendar-actions.js";
 
 const $ = (id) => document.getElementById(id);
 const DAY = 86400000;
@@ -1394,20 +1394,21 @@ const importanceDot = (importance) =>
     style: { background: IMPORTANCE[importance].color },
   });
 
-function apiOriginTag(event, interactive = true) {
+/** The API origin tag, shown only on an event's detail page. */
+function apiOriginTag(event) {
   if (!event.createdProgrammatically) return null;
-  return h(interactive ? "button" : "span", {
-    type: interactive ? "button" : null,
+  return h("button", {
+    type: "button",
     class: "api-origin-tag",
     text: "API",
     title: "Added programmatically",
     "aria-label": "Added programmatically via the calendar API",
-    onclick: interactive ? (e) => {
+    onclick: (e) => {
       e.stopPropagation();
       showAlert("Added programmatically",
         "This event was added programmatically through the calendar API.",
         (finish) => textButton("Got it", () => finish()));
-    } : null,
+    },
   });
 }
 
@@ -1457,7 +1458,6 @@ function eventCard(o, timeText, detail, onToggle) {
       h("small", { text: timeText }),
       detail && h("small", { text: detail }),
     ),
-    apiOriginTag(o.event),
     importanceDot(o.event.importance),
   );
   return paint(card, o);
@@ -1480,7 +1480,6 @@ function eventBar(o, fontSize, onclick) {
     importanceDot(o.event.importance),
     o.isTask && icon(o.completed ? I.checkCircle : I.circle),
     h("span", { class: "bar-title", text: o.event.title || "(No title)" }),
-    apiOriginTag(o.event, !!onclick),
   );
   return paint(bar, o);
 }
@@ -2002,7 +2001,6 @@ function timedChip(o) {
       : h("span", { class: "dot", style: { background: css(o.color) } }),
     !o.allDay && h("span", { class: "chip-time", text: time(o.start) }),
     h("span", { class: "bar-title", text: o.event.title || "(No title)" }),
-    apiOriginTag(o.event),
   );
 }
 
@@ -2128,7 +2126,6 @@ function gridBlock(p, columnWidth) {
         style: { "-webkit-line-clamp": String(titleLines) },
       }),
       !compact && importanceDot(p.o.event.importance),
-      apiOriginTag(p.o.event),
     ),
     showTime &&
       h("small", {
@@ -2408,7 +2405,7 @@ $("view").addEventListener(
 addEventListener("keydown", (e) => {
   if (
     (!token && !publicToken) ||
-    document.querySelector("dialog[open]") ||
+    document.querySelector("dialog[open], .calendar-menu:popover-open") ||
     e.target.closest?.("input, textarea")
   )
     return;
@@ -3135,10 +3132,8 @@ function renderDetail() {
     const copyId = crypto.randomUUID();
     const webUrl = new URL("/", location.origin);
     webUrl.searchParams.set("addCopy", copyId);
-    let signedIn = false;
-    try { signedIn = !!sessionStorage.getItem("token"); } catch {}
     detailCalendarActions = createCalendarActions({
-      event, webUrl: webUrl.href, signedIn,
+      event, webUrl: webUrl.href,
       beforeImport: () => sessionStorage.setItem("lmnaide.copy:" + copyId, JSON.stringify({ event })),
       onError: () => snackbar("Unable to prepare a copy. Try downloading the calendar file instead."),
     });
@@ -5628,6 +5623,11 @@ function setupPublicCalendar() {
   $("drawer").prepend(info);
   const refreshButton = iconButton(I.repeat, "Refresh calendar", () => loadPublicCalendar(), { id: "public-refresh" });
   $("calendar").querySelector(".topbar").append(refreshButton);
+  const feedUrl = new URL("/api/v1/public/" + publicToken + "/calendar.ics", location.origin).href;
+  const subscribe = createSubscribeActions(feedUrl).element;
+  subscribe.id = "public-subscribe";
+  subscribe.hidden = true;
+  $("drawer").append(subscribe);
   $("drawer").append(h("p", { class: "public-note body-small variant",
     text: "Private events appear as busy. Times are shown in " + Intl.DateTimeFormat().resolvedOptions().timeZone + ".",
   }));
@@ -5649,12 +5649,14 @@ async function loadPublicCalendar() {
       publicSnapshot = snapshot;
     }
     publicMessage = "";
+    $("public-subscribe").hidden = false;
     $("public-name").textContent = data.name + "'s calendar";
     document.title = data.name + "'s calendar · Public";
   } catch (error) {
     records = [];
     publicSnapshot = null;
     publicMessage = error.message;
+    $("public-subscribe").hidden = true;
     $("public-name").textContent = "Calendar unavailable";
     document.title = "Calendar unavailable";
     for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();

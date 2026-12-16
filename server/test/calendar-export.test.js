@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createApp } from "../src.js";
-import { googleCalendarUrl, lmnaideAppUrl, recurrenceRule, toICalendar } from "../public/calendar-export.js";
+import { googleCalendarUrl, googleSubscribeUrl, lmnaideAppUrl, recurrenceRule, toICalendar } from "../public/calendar-export.js";
 
 const event = {
   title: "Lunch & planning + friends",
@@ -36,6 +36,9 @@ test("calendar links encode content without changing times or all-day end dates"
   assert.equal(params.has("calendarId"), false);
   assert.match(intent, /package=dev\.lmnaide\.calendar;/);
   assert.ok(intent.includes("S.browser_fallback_url=" + encodeURIComponent(fallback)));
+  const subscribe = new URL(googleSubscribeUrl("https://calendar.example.com/api/v1/public/abc/calendar.ics"));
+  assert.equal(subscribe.origin + subscribe.pathname, "https://calendar.google.com/calendar/r");
+  assert.equal(subscribe.searchParams.get("cid"), "webcal://calendar.example.com/api/v1/public/abc/calendar.ics");
 });
 
 test("iCalendar escapes content injection and folds Unicode at 75 octets", () => {

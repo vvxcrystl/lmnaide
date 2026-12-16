@@ -2,6 +2,7 @@ package dev.lmnaide.calendar.domain
 
 import dev.lmnaide.calendar.data.CalendarEntity
 import dev.lmnaide.calendar.data.EventEntity
+import dev.lmnaide.calendar.data.Importance
 import java.time.LocalDate
 
 /** Expands the visible events into occurrences for any date range. */
@@ -26,7 +27,7 @@ class EventIndex(
                 val calendar = calendarsById.getValue(event.calendarId)
                 RecurrenceExpander.expand(event, event.displayColor(calendar.color), calendar.name, from, to)
             }
-            .sortedWith(OccurrenceOrder)
+            .sortedWith(compareBy<Occurrence> { it.startDate }.then(OccurrenceOrder))
 
     fun byDay(from: LocalDate, to: LocalDate): Map<LocalDate, List<Occurrence>> {
         val days = HashMap<LocalDate, MutableList<Occurrence>>()
@@ -38,6 +39,8 @@ class EventIndex(
                 day = day.plusDays(1)
             }
         }
+        // Items carried over from earlier days take their place by importance too.
+        days.values.forEach { it.sortWith(OccurrenceOrder) }
         return days
     }
 
@@ -65,9 +68,21 @@ class EventIndex(
     companion object {
         val Empty = EventIndex(emptyList(), emptyList())
 
-        /** All-day and multi-day first, then by start, then longer first. */
+        /** High, Medium, Low, then no importance. */
+        fun importanceRank(occurrence: Occurrence): Int = when (occurrence.event.importance) {
+            Importance.HIGH -> 0
+            Importance.MEDIUM -> 1
+            Importance.LOW -> 2
+            null -> 3
+        }
+
+        /**
+         * The order of items within one day: by importance, then all-day and multi-day first, then
+         * by start, then longer first.
+         */
         val OccurrenceOrder: Comparator<Occurrence> =
-            compareBy<Occurrence> { !it.inAllDayLane }
+            compareBy<Occurrence>(::importanceRank)
+                .thenBy { !it.inAllDayLane }
                 .thenBy { it.start }
                 .thenByDescending { it.end }
                 .thenBy { it.event.title }

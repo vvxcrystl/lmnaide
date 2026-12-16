@@ -286,6 +286,17 @@ private fun WeekLabel(start: LocalDate, end: LocalDate) {
     )
 }
 
+/**
+ * Where the now line goes in today's list: after untimed items and anything already started, and
+ * before the rest. Items sort by importance first, so when they don't split cleanly at one point
+ * there's no line, -1.
+ */
+internal fun nowLineIndex(occurrences: List<Occurrence>, now: LocalDateTime): Int {
+    val upcoming = occurrences.map { !it.allDay && it.start > now }
+    val at = upcoming.indexOf(true).let { if (it < 0) occurrences.size else it }
+    return if (upcoming.drop(at).all { it }) at else -1
+}
+
 /** The current-time marker Google draws between today's past and upcoming events. */
 @Composable
 private fun NowLine() {
@@ -348,9 +359,7 @@ private fun DayRow(
                     modifier = Modifier.padding(top = 14.dp, start = 4.dp),
                 )
             }
-            // Untimed items and anything already started sit above the line; the rest below it.
-            val nowAt = if (!isToday) -1 else row.occurrences.indexOfFirst { !it.allDay && it.start > now }
-                .let { if (it < 0) row.occurrences.size else it }
+            val nowAt = if (isToday) nowLineIndex(row.occurrences, now) else -1
             row.occurrences.forEachIndexed { i, occurrence ->
                 if (i == nowAt) NowLine()
                 val time = when {

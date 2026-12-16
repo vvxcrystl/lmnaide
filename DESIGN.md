@@ -16,7 +16,7 @@ Settings → Appearance also offers optional named themes (Material You, Lemonad
 2. **Spend boldness in one place.** The month banners are the one decorative element. Don't add gradients, shadows, illustrations or motion anywhere else just for decoration.
 3. **Follow the platform.** Use stock Material 3 components and default behaviors before building custom ones. Dynamic color is on by default.
 4. **Every mark carries information.** Dots, pills, check circles, fading and strikethrough each encode a state (importance, task, completed, past). Don't use them as decoration.
-5. **Act in place.** Common actions happen where you are: tick a task in the list, tap an empty hour to create, hold and drag across hours to create an event that long, snooze from the notification. Full screens are for full editing.
+5. **Act in place.** Common actions happen where you are: tick a task in the list, tap an empty hour to create, hold and drag across hours to create an event that long, hold an event and drag it to move it, snooze from the notification. Full screens are for full editing.
 6. **Plain words.** Sentence case, active verbs, no jargon. See [Writing](#writing).
 
 ## Color
@@ -62,6 +62,10 @@ Importance is the one place where color carries an urgency meaning, so these thr
 | High | Google red `#EA4335` | Don't miss this |
 
 No importance is a valid state: an item with none shows no mark. An event with importance and no color of its own is filled with its importance color. Never use these three colors for anything else (for example as an error color or a decoration), and never show importance by color alone. It always comes with a label or a dedicated shape.
+
+Within each day, lists show High first, then Medium, Low and items with no importance. Within a level, all-day items come first, followed by timed items in start order. Schedule hides the current-time line when it would put an upcoming item above a past one.
+
+Grid blocks stay at their scheduled times. When events start together, the more important one takes the left column. In month and all-day rows, the more important item gets the higher available row on its start date.
 
 ## Typography
 
@@ -122,6 +126,7 @@ Radius follows hierarchy: the denser and smaller the element, the tighter the co
 - **Today** gets a filled primary circle behind the date. A selected date uses primaryContainer.
 - **Now line:** 2dp primary line with a 10dp dot, on today only. The line runs under event blocks so it never crosses a title; the dot sits on top.
 - **Compact mode:** grid columns narrower than 64dp switch to smaller text and show only the start time.
+- **Moving events:** hold a timed event to pick it up. Short events also catch a hold in a 48dp band around them. A faint copy stays where it was, and the held event follows your finger in 15-minute steps, across days on the same page, with its new time in a primary pill above it. The grid scrolls when you hold it near the top or bottom. Letting go less than 15 minutes from where it was changes nothing. A repeating event asks "Move recurring event" with the usual three choices, and every move shows "Event moved" or "Task moved" with Undo.
 
 ## Components
 
@@ -175,6 +180,7 @@ The FAB sits bottom right. Settings → General → Left-handed moves it to bott
 A modal bottom sheet with one large headlineSmall input ("What, and when?" / "What needs doing, and by when?"):
 - **Event / Task chips** at the top right. The wording picks one ("by Friday" means a task) until you tap a chip.
 - **A live preview** below the input: the title, when, repeat, and which calendar it will go into and why. With no input, scrollable example chips appear instead. If the input can't be understood, a muted row says what's missing.
+- **Importance chip** at the end of the calendar row. Tap it for a menu, or swipe it sideways to move one level through None, Low, Medium and High like the editor's carousel. Each swipe moves exactly one level, however far it goes. Swiping toward the start raises the level.
 - **Actions:** "More options" (text button) on the left, "Save" (filled) on the right. The keyboard's Done key also saves.
 - **Left-handed** swaps the sides: the chips and Save move to the left, and More options moves to the right.
 
@@ -220,7 +226,7 @@ A RemoteViews agenda that matches the app without Compose:
 - 24dp-radius panel: `#F1F3F4` in light, `#303030` in dark. It follows the app's theme setting, not the launcher's.
 - A month title and a "+" shortcut in the header.
 - 42dp date badges, filled primary for today.
-- 12dp-radius cards tinted with the event's color, with contrasting text and an 18dp importance icon. Each task gets its own card with its title.
+- 12dp-radius cards tinted with the event's color, with contrasting text and an 18dp importance icon. Each task gets its own card with the open check circle in front of its title, and its time line reads "Task" or "Task, due 3 PM", as in Schedule.
 
 ## Motion
 

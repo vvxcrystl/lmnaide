@@ -23,31 +23,13 @@ function section(label, text) {
   row.append(heading, body);
   return row;
 }
-async function signedInToInstance() {
-  try {
-    const sessionToken = sessionStorage.getItem("token");
-    if (!sessionToken) return false;
-    const response = await fetch("/api/v1/profile", {
-      headers: { Authorization: "Bearer " + sessionToken },
-      cache: "no-store",
-      signal: AbortSignal.timeout(1500),
-    });
-    return response.ok && sessionStorage.getItem("token") === sessionToken;
-  } catch {
-    // A public event stays usable when storage or the session check is unavailable.
-    return false;
-  }
-}
 async function load() {
   refresh.disabled = true;
   calendarActions?.dispose();
   actions.hidden = true;
   try {
     const token = location.pathname.split("/").pop();
-    const [res, signedIn] = await Promise.all([
-      fetch("/api/v1/shared/" + encodeURIComponent(token)),
-      signedInToInstance(),
-    ]);
+    const res = await fetch("/api/v1/shared/" + encodeURIComponent(token));
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Unable to open this event.");
     const e = data.event;
@@ -88,7 +70,7 @@ async function load() {
     const fallback = new URL("/", location.origin);
     fallback.searchParams.set("addShared", token);
     calendarActions = createCalendarActions({
-      event: e, webUrl: fallback.href, signedIn,
+      event: e, webUrl: fallback.href,
       downloadUrl: "/api/v1/shared/" + encodeURIComponent(token) + "/event.ics",
     });
     actions.replaceChildren(calendarActions.element);

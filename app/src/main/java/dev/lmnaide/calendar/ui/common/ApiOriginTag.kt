@@ -15,13 +15,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
+/** Marks an API-created event on its detail screen. Tapping it explains the origin. */
 @Composable
-fun ApiOriginTag(tint: Color = MaterialTheme.colorScheme.primary) {
+fun ApiOriginTag() {
+    val tint = MaterialTheme.colorScheme.primary
     var showExplanation by remember { mutableStateOf(false) }
     Text(
         "API",

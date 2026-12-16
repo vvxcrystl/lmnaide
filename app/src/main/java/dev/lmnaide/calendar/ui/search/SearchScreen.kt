@@ -74,7 +74,8 @@ class SearchViewModel(
             val (upcoming, past) = index.search(query)
                 .mapNotNull { index.representative(it, today) }
                 .partition { it.lastDate >= today }
-            upcoming.sortedBy { it.start } + past.sortedByDescending { it.start }
+            upcoming.sortedWith(compareBy<Occurrence> { it.startDate }.then(EventIndex.OccurrenceOrder)) +
+                past.sortedWith(compareByDescending<Occurrence> { it.startDate }.then(EventIndex.OccurrenceOrder))
         }
             .flowOn(Dispatchers.Default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
