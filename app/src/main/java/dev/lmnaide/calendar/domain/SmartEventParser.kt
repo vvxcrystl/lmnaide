@@ -208,6 +208,9 @@ object SmartEventParser {
         if (relativeMatch != null) {
             if (date != null || startTime != null)
                 return problem("Use either a relative time or a specific date and time.")
+            val rest = text.substring(relativeMatch.range.last + 1)
+            if (regex("^,?\\s+(?:and\\s+)?(?:\\d+|a|an|one)\\s+(?:minutes?|mins?|hours?|hrs?)\\b").containsMatchIn(rest))
+                return problem("Use one amount, like “in 90 minutes”.")
             val word = relativeMatch.groupValues[1].lowercase(Locale.US)
             val amount = when (word) {
                 "a", "an", "one" -> 1L

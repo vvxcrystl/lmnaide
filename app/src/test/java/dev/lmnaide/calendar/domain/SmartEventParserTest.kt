@@ -193,7 +193,10 @@ class SmartEventParserTest {
         checkNow("Call mom in 1 hour", "Call mom", "2026-10-08T23:30", "2026-10-09T00:30")
         checkNow("Call mom in an hour for 30 minutes", "Call mom", "2026-10-08T23:30", "2026-10-09T00:00")
         checkNow("Call mom in 90 mins", "Call mom", "2026-10-09T00:00", "2026-10-09T01:00")
-        listOf("Call mom tomorrow in an hour", "Call mom in an hour at 3pm").forEach {
+        listOf(
+            "Call mom tomorrow in an hour", "Call mom in an hour at 3pm",
+            "Call mom in 1 hour 30 minutes", "Call mom in an hour and 30 minutes",
+        ).forEach {
             assertTrue("Should clarify: $it", SmartEventParser.parse(it, today, now = now) is SmartEventResult.NeedsDetails)
         }
         checkNow("Lunch in a cafe tomorrow", "Lunch in a cafe", "2026-10-09T00:00", "2026-10-10T00:00", allDay = true)
