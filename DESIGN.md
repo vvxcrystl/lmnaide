@@ -146,6 +146,9 @@ A list of every task in the visible calendars, opened from the drawer like the o
 - Sections in titleSmall: "Overdue" in error, then "Today", "Tomorrow" and dates ("Thu, Dec 18") in primary. Each row has a check circle in the task's color that ticks it in place, the title in bodyLarge, and a bodyMedium line with the date (overdue and completed only), time and repeat rule.
 - A repeating task shows its next open occurrence, plus its latest missed one from the last 30 days.
 - "Completed (N)" folds away completed tasks that were due 30 days ago or later. Ticking a task shows "Task completed" with Undo.
+- Ticking saves at once, but the row stays put for 650 ms with its check filled and the strike-through drawn across the title, then moves. Each tick restarts the wait, so several quick ticks move together. With system animations off, rows move at once.
+- The Today header shows "2 of 5 done" once one of today's tasks is done. When none are left, "All done for today" with a primary check takes their place.
+- Ticking plays the system's confirm haptic, and reopening its toggle-off haptic, so they follow the phone's touch feedback setting. Schedule cards do the same.
 - The top bar says "Tasks" with no month picker or today button, and the create button opens quick add on Task.
 
 ### Month banners (`ui/main/MonthBanner.kt`)
@@ -227,7 +230,7 @@ Motion only answers a person's action, and each animation shows where something 
 - The month name in the top bar rolls up when moving forward in time and down when going back. The mini month's days slide in from the side of the arrow you tapped.
 - Switching views zooms. A view that shows less time (Month to Day) zooms in, a view that shows more zooms out, and Schedule fades through without zooming.
 - Event details and the editor rise from the bottom like full-screen dialogs and sink back when closed. Search, Settings and Manage calendars slide in from the right.
-- Ticking a task pops its check circle and fades the card to its done color. An event that ends while on screen fades the same way.
+- Ticking a task pops its check circle, with a thin ring and six small sparks in its color that fade within 400 ms, and fades the card to its done color. An event that ends while on screen fades the same way.
 - A tapped empty hour pops in, glides to the next hour you tap, and fades when used or dismissed.
 - Rows that depend on another field unfold and fold away: the end time when switching between event and task, "Ends on" when a repeat is set, the time when toggling all-day, the people row in quick add, and the all-day lanes when expanded.
 - Search results slide into their new places as the query changes.

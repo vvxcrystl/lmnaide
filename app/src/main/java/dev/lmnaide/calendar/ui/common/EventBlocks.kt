@@ -34,6 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -51,8 +56,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.lmnaide.calendar.data.Importance
 import dev.lmnaide.calendar.domain.Occurrence
+import kotlinx.coroutines.launch
 import java.time.LocalDate
 import java.time.LocalDateTime
+import kotlin.math.cos
+import kotlin.math.sin
 
 /** Done tasks and finished events are drawn faded; open tasks stay prominent even when overdue. */
 private fun Occurrence.isPast(now: LocalDateTime): Boolean = when {
@@ -77,20 +85,48 @@ fun TaskCheck(completed: Boolean, tint: Color, size: Dp) {
 }
 
 /**
- * A [TaskCheck] that pops when it's ticked or unticked here. It only animates on a change, never on
- * first appearance, so scrolling a list of tasks stays still.
+ * A [TaskCheck] that pops when it's ticked or unticked here. Ticking also sends a ring and a few
+ * sparks out from the circle in its color. It only animates on a change, never on first appearance,
+ * so scrolling a list of tasks stays still.
  */
 @Composable
 fun AnimatedTaskCheck(completed: Boolean, tint: Color, size: Dp) {
     val scale = remember { Animatable(1f) }
+    val burst = remember { Animatable(1f) }
     var shown by remember { mutableStateOf(completed) }
     LaunchedEffect(completed) {
         if (completed == shown) return@LaunchedEffect
         shown = completed
-        scale.snapTo(if (completed) 0.6f else 0.85f)
-        scale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+        if (completed) {
+            launch {
+                burst.snapTo(0f)
+                burst.animateTo(1f, Motion.enter(Motion.LONG))
+            }
+            scale.snapTo(0.5f)
+            scale.animateTo(1f, spring(dampingRatio = 0.4f, stiffness = Spring.StiffnessMedium))
+        } else {
+            burst.snapTo(1f)
+            scale.snapTo(0.85f)
+            scale.animateTo(1f, spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium))
+        }
     }
-    Box(Modifier.graphicsLayer { scaleX = scale.value; scaleY = scale.value }) {
+    Box(
+        Modifier
+            .drawBehind {
+                val p = burst.value
+                if (p >= 1f) return@drawBehind
+                val fade = 1f - p
+                val radius = this.size.minDimension / 2f
+                drawCircle(tint.copy(alpha = fade), radius * (0.9f + 0.6f * p), style = Stroke(2.dp.toPx() * fade))
+                repeat(6) { i ->
+                    val angle = Math.toRadians(30.0 + 60.0 * i)
+                    val distance = radius * (1.1f + 0.55f * p)
+                    val spark = center + Offset(cos(angle).toFloat(), sin(angle).toFloat()) * distance
+                    drawCircle(tint.copy(alpha = fade), 1.5.dp.toPx() * fade + 0.5f, spark)
+                }
+            }
+            .graphicsLayer { scaleX = scale.value; scaleY = scale.value },
+    ) {
         TaskCheck(completed, tint, size)
     }
 }
@@ -278,7 +314,11 @@ fun EventCard(
             .padding(start = if (occurrence.isTask) 4.dp else 14.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
     ) {
         if (occurrence.isTask) {
-            IconButton(onClick = { onToggleTask?.invoke() }, enabled = onToggleTask != null, modifier = Modifier.size(40.dp)) {
+            val haptics = LocalHapticFeedback.current
+            IconButton(onClick = {
+                haptics.performHapticFeedback(if (occurrence.completed) HapticFeedbackType.ToggleOff else HapticFeedbackType.Confirm)
+                onToggleTask?.invoke()
+            }, enabled = onToggleTask != null, modifier = Modifier.size(40.dp)) {
                 AnimatedTaskCheck(occurrence.completed, content, size = 22.dp)
             }
         }
