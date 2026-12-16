@@ -1,5 +1,6 @@
 package dev.lmnaide.calendar.ui.main
 
+import dev.lmnaide.calendar.domain.EventIndex
 import dev.lmnaide.calendar.domain.Occurrence
 import java.time.LocalDate
 import java.time.LocalDateTime
@@ -20,7 +21,12 @@ internal fun layoutDay(occurrences: List<Occurrence>, date: LocalDate): List<Pla
         val rawEnd = if (o.end.toLocalDate() > date) 24 * 60 else o.end.hour * 60 + o.end.minute
         val end = maxOf(rawEnd, start + MIN_BLOCK_MINUTES).coerceAtMost(24 * 60)
         Placed(o, minOf(start, end - MIN_BLOCK_MINUTES), end)
-    }.sortedWith(compareBy<Placed> { it.startMin }.thenByDescending { it.endMin })
+    }.sortedWith(
+        // Of events starting together, the more important one takes the left column.
+        compareBy<Placed> { it.startMin }
+            .thenBy { EventIndex.importanceRank(it.occurrence) }
+            .thenByDescending { it.endMin },
+    )
 
     val result = mutableListOf<Placed>()
     val cluster = mutableListOf<Placed>()

@@ -73,6 +73,7 @@ object Fmt {
     /** Compact time label for event blocks and notifications. */
     fun occurrenceTime(occurrence: Occurrence, use24h: Boolean): String = when {
         occurrence.allDay -> "All day"
+        occurrence.isTask -> "Due ${time(occurrence.start.toLocalTime(), use24h)}"
         occurrence.startDate != occurrence.lastDate ->
             "${dayMedium(occurrence.startDate)}, ${time(occurrence.start.toLocalTime(), use24h)} – " +
                 "${dayMedium(occurrence.lastDate)}, ${time(occurrence.end.toLocalTime(), use24h)}"

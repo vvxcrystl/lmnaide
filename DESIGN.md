@@ -63,6 +63,10 @@ Importance is the one place where color carries an urgency meaning, so these thr
 
 No importance is a valid state: an item with none shows no mark. An event with importance and no color of its own is filled with its importance color. Never use these three colors for anything else (for example as an error color or a decoration), and never show importance by color alone. It always comes with a label or a dedicated shape.
 
+Within each day, lists show High first, then Medium, Low and items with no importance. Within a level, all-day items come first, followed by timed items in start order. Schedule hides the current-time line when it would put an upcoming item above a past one.
+
+Grid blocks stay at their scheduled times. When events start together, the more important one takes the left column. In month and all-day rows, the more important item gets the higher available row on its start date.
+
 ## Typography
 
 **Google Sans Flex** (bundled, SIL OFL) is the only typeface. The weight and optical-size axes do all the work, so there is no second family and no monospace.
