@@ -1394,20 +1394,21 @@ const importanceDot = (importance) =>
     style: { background: IMPORTANCE[importance].color },
   });
 
-function apiOriginTag(event, interactive = true) {
+/** The API origin tag, shown only on an event's detail page. */
+function apiOriginTag(event) {
   if (!event.createdProgrammatically) return null;
-  return h(interactive ? "button" : "span", {
-    type: interactive ? "button" : null,
+  return h("button", {
+    type: "button",
     class: "api-origin-tag",
     text: "API",
     title: "Added programmatically",
     "aria-label": "Added programmatically via the calendar API",
-    onclick: interactive ? (e) => {
+    onclick: (e) => {
       e.stopPropagation();
       showAlert("Added programmatically",
         "This event was added programmatically through the calendar API.",
         (finish) => textButton("Got it", () => finish()));
-    } : null,
+    },
   });
 }
 
@@ -1457,7 +1458,6 @@ function eventCard(o, timeText, detail, onToggle) {
       h("small", { text: timeText }),
       detail && h("small", { text: detail }),
     ),
-    apiOriginTag(o.event),
     importanceDot(o.event.importance),
   );
   return paint(card, o);
@@ -1480,7 +1480,6 @@ function eventBar(o, fontSize, onclick) {
     importanceDot(o.event.importance),
     o.isTask && icon(o.completed ? I.checkCircle : I.circle),
     h("span", { class: "bar-title", text: o.event.title || "(No title)" }),
-    apiOriginTag(o.event, !!onclick),
   );
   return paint(bar, o);
 }
@@ -2002,7 +2001,6 @@ function timedChip(o) {
       : h("span", { class: "dot", style: { background: css(o.color) } }),
     !o.allDay && h("span", { class: "chip-time", text: time(o.start) }),
     h("span", { class: "bar-title", text: o.event.title || "(No title)" }),
-    apiOriginTag(o.event),
   );
 }
 
@@ -2128,7 +2126,6 @@ function gridBlock(p, columnWidth) {
         style: { "-webkit-line-clamp": String(titleLines) },
       }),
       !compact && importanceDot(p.o.event.importance),
-      apiOriginTag(p.o.event),
     ),
     showTime &&
       h("small", {

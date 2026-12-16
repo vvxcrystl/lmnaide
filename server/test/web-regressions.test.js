@@ -366,7 +366,6 @@ test("incoming API origin survives sanitizing and its tag opens an explanation",
   assert.equal(explanation.title, "Added programmatically");
   assert.match(explanation.body, /added programmatically through the calendar API/);
   assert.equal(app.apiOriginTag({}), null);
-  assert.equal(app.apiOriginTag(record.data, false).tag, "span", "Noninteractive mobile previews contain no buttons");
   const malformed = app.sanitizeIncomingRecord({ kind: "event", id: "manual", version: 1,
     data: { createdProgrammatically: "true" } });
   assert.equal(malformed.data.createdProgrammatically, false);
