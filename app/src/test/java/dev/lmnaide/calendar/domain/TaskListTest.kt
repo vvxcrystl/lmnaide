@@ -25,10 +25,11 @@ class TaskListTest {
         recurrence: Recurrence = Recurrence.NONE,
         completions: List<LocalDate> = emptyList(),
         calendarId: Long = personal.id,
+        allDay: Boolean = false,
     ): EventEntity {
-        val at = EventEntity.toStored(due.atTime(hour, 0), allDay = false, zone)
+        val at = EventEntity.toStored(due.atTime(hour, 0), allDay, zone)
         return EventEntity(
-            id = nextId++, calendarId = calendarId, title = title, start = at, end = at,
+            id = nextId++, calendarId = calendarId, title = title, start = at, end = at, allDay = allDay,
             kind = EventKind.TASK, recurrence = recurrence, completions = completions.map { it.toEpochDay() },
         )
     }
@@ -54,6 +55,13 @@ class TaskListTest {
         assertEquals(listOf(today, today.plusDays(3)), list.upcoming.map { it.first })
         assertEquals(listOf("Groceries", "Laundry"), titles(list.upcoming[0].second))
         assertEquals(listOf("Done this week"), titles(list.completed))
+    }
+
+    @Test fun sortsByDueDateBeforePuttingAllDayTasksFirst() {
+        val tasks = listOf(task("Tomorrow all day", today.plusDays(1), allDay = true), task("Today timed", today))
+        val list = TaskList.build(tasks, mapOf(personal.id to personal), today, zone)
+
+        assertEquals(listOf(today, today.plusDays(1)), list.upcoming.map { it.first })
     }
 
     @Test fun repeatingTaskShowsLatestMissedAndNextOpenOccurrence() {

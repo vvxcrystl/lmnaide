@@ -55,7 +55,8 @@ data class TaskList(
                     completed += expand(recent, lastCompletion).filter { it.completed }
                 }
             }
-            open.sortWith(EventIndex.OccurrenceOrder)
+            // By day first: the usual order puts all-day items ahead of every timed one, even an earlier day's.
+            open.sortWith(compareBy<Occurrence> { it.startDate }.then(EventIndex.OccurrenceOrder))
             val (overdue, ahead) = open.partition { it.startDate < today }
             return TaskList(
                 overdue = overdue,

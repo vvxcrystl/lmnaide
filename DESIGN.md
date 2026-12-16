@@ -137,7 +137,7 @@ Chips are solid fills in the event's color with contrasting text, like Google's.
 
 Tasks add a **check circle** in front of the title: an outline when open, filled when done. Done tasks are struck through and faded. Importance shows as a **9dp dot ringed in the chip's text color** after the title on blocks and bars (so it stays visible on a same-colored chip and isn't mistaken for a check circle), and as a **labeled pill** on cards and the event page.
 
-A grid block with room for only one line centers it with no vertical padding, so short tasks aren't cut off at the bottom.
+A grid block with room for only one line centers it with no vertical padding, so short tasks aren't cut off at the bottom. Text in grid blocks, all-day bars and month chips grows with the system font size until a line no longer fits the chip's height, and stops there.
 
 ### Tasks view (`ui/main/TasksView.kt`)
 
@@ -145,7 +145,7 @@ A list of every task in the visible calendars, opened from the drawer like the o
 
 - Sections in titleSmall: "Overdue" in error, then "Today", "Tomorrow" and dates ("Thu, Dec 18") in primary. Each row has a check circle in the task's color that ticks it in place, the title in bodyLarge, and a bodyMedium line with the date (overdue and completed only), time and repeat rule.
 - A repeating task shows its next open occurrence, plus its latest missed one from the last 30 days.
-- "Completed (N)" folds away tasks completed in the last 30 days. Ticking a task shows "Task completed" with Undo.
+- "Completed (N)" folds away completed tasks that were due 30 days ago or later. Ticking a task shows "Task completed" with Undo.
 - The top bar says "Tasks" with no month picker or today button, and the create button opens quick add on Task.
 
 ### Month banners (`ui/main/MonthBanner.kt`)

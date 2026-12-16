@@ -360,8 +360,10 @@ fun MainScreen(
             }
             if (quickAddOpen) {
                 // A time without a day goes on the day being viewed, unless that day is already past.
+                // The tasks list shows no day, so there it goes on today.
+                val defaultDate = if (tasksView) today else maxOf(selectedDate, today)
                 QuickAddSheet(
-                    defaultDate = maxOf(selectedDate, today),
+                    defaultDate = defaultDate,
                     onDismiss = { quickAddOpen = false },
                     onSaved = { link, message, date ->
                         quickAddOpen = false
@@ -373,7 +375,7 @@ fun MainScreen(
                     },
                     onMoreOptions = { text, task, calendarId, people ->
                         quickAddOpen = false
-                        onMoreOptions(maxOf(selectedDate, today), task, text, calendarId, people)
+                        onMoreOptions(defaultDate, task, text, calendarId, people)
                     },
                     viewModel = viewModel(factory = QuickAddViewModel.Factory),
                     initialTask = true.takeIf { tasksView },

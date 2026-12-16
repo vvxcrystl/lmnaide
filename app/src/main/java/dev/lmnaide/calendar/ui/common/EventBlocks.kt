@@ -9,6 +9,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,6 +37,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.lmnaide.calendar.data.Importance
@@ -137,8 +140,10 @@ fun GridEventBlock(
     val (background, content) = chipColors(occurrence, now)
     val titleSize = if (compact) 11 else 13
     val lineHeight = titleSize + 3
-    val showTime = height >= if (compact) 56.dp else 40.dp
-    val titleLines = ((height.value - 6 - if (showTime) lineHeight else 0) / lineHeight).toInt().coerceIn(1, 4)
+    val text = chipText(height - 2.dp, lineHeight)
+    val line = lineHeight * text.scale
+    val showTime = height.value >= (if (compact) 56 else 40) * text.scale
+    val titleLines = ((height.value - 6 - if (showTime) line else 0f) / line).toInt().coerceIn(1, 4)
     // A block with room for one line centers it without padding, so short tasks aren't cut off at the bottom.
     val oneLine = !showTime && titleLines == 1
     Box(
@@ -155,12 +160,12 @@ fun GridEventBlock(
             ) {
                 if (occurrence.event.createdProgrammatically) ApiOriginTag(tint = content)
                 if (occurrence.isTask) {
-                    TaskCheck(occurrence.completed, content, size = (titleSize + 1).dp)
+                    TaskCheck(occurrence.completed, content, size = (titleSize + 1).dp * text.scale)
                 }
                 Text(
                     occurrence.titleText(),
-                    fontSize = titleSize.sp,
-                    lineHeight = lineHeight.sp,
+                    fontSize = text.sp(titleSize),
+                    lineHeight = text.sp(lineHeight),
                     fontWeight = FontWeight.Medium,
                     color = content,
                     textDecoration = occurrence.titleDecoration(),
@@ -174,8 +179,8 @@ fun GridEventBlock(
             if (showTime) {
                 Text(
                     timeText,
-                    fontSize = (titleSize - 1).sp,
-                    lineHeight = lineHeight.sp,
+                    fontSize = text.sp(titleSize - 1),
+                    lineHeight = text.sp(lineHeight),
                     color = content.copy(alpha = 0.85f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -187,6 +192,22 @@ fun GridEventBlock(
             ImportanceDot(it, content, Modifier.align(Alignment.TopEnd).padding(2.dp), size = 6.dp)
         }
     }
+}
+
+/** Text sizes for a chip of fixed [height]. */
+private class ChipText(val scale: Float, private val fontScale: Float) {
+    /** [size] at this chip's [scale], in sp. */
+    fun sp(size: Int): TextUnit = (size * scale / fontScale).sp
+}
+
+/**
+ * Chips can't grow, so their text follows the user's font size only as far as one line of
+ * [lineHeight] still fits [height]. Text never shrinks below its unscaled size.
+ */
+@Composable
+private fun chipText(height: Dp, lineHeight: Int): ChipText {
+    val fontScale = LocalDensity.current.fontScale
+    return ChipText(fontScale.coerceAtMost(maxOf(1f, height.value / lineHeight)), fontScale)
 }
 
 /** Drops the spacing line height adds above the first line and below the last, so text fits short chips. */
@@ -202,7 +223,7 @@ fun EventBar(
     onClick: (() -> Unit)? = null,
 ) {
     val (background, content) = chipColors(occurrence, now)
-    Box(
+    BoxWithConstraints(
         modifier
             .clip(RoundedCornerShape(4.dp))
             .background(background)
@@ -210,13 +231,14 @@ fun EventBar(
             .padding(horizontal = 4.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
+        val text = chipText(maxHeight - 1.dp, fontSize + 2)
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             if (occurrence.event.createdProgrammatically) ApiOriginTag(tint = content)
-            if (occurrence.isTask) TaskCheck(occurrence.completed, content, size = fontSize.dp)
+            if (occurrence.isTask) TaskCheck(occurrence.completed, content, size = fontSize.dp * text.scale)
             Text(
                 occurrence.titleText(),
-                fontSize = fontSize.sp,
-                lineHeight = (fontSize + 2).sp,
+                fontSize = text.sp(fontSize),
+                lineHeight = text.sp(fontSize + 2),
                 fontWeight = FontWeight.Medium,
                 color = content,
                 textDecoration = occurrence.titleDecoration(),
