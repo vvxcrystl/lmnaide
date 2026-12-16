@@ -144,6 +144,7 @@ fun MainScreen(
 
     var quickAddOpen by rememberSaveable { mutableStateOf(false) }
     val snackbars = remember { SnackbarHostState() }
+    val tasksView = settings.view == CalendarView.TASKS
 
     RequestNotificationPermission()
     BackHandler(enabled = drawerState.isOpen) { scope.launch { drawerState.close() } }
@@ -194,6 +195,7 @@ fun MainScreen(
                 showTasks = settings.showTasks,
                 onToggleTasks = viewModel::toggleTasks,
                 onSelectView = { view ->
+                    if (view == CalendarView.TASKS) pickerOpen = false
                     returnView = null
                     closeDrawerThen { viewModel.setView(view) }
                 },
@@ -214,33 +216,38 @@ fun MainScreen(
                             }
                         },
                         title = {
-                            val arrowRotation by animateFloatAsState(if (pickerOpen) 180f else 0f, label = "arrow")
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable { pickerOpen = !pickerOpen }
-                                    .padding(start = 4.dp, end = 2.dp),
-                            ) {
-                                // The month name rolls up when moving forward in time and down when going back.
-                                AnimatedContent(
-                                    targetState = visibleRange,
-                                    contentKey = { rangeTitle(it, today) },
-                                    transitionSpec = {
-                                        val forward = targetState.start > initialState.start
-                                        (slideInVertically(Motion.enter()) { if (forward) it / 2 else -it / 2 } + fadeIn(Motion.enter()))
-                                            .togetherWith(slideOutVertically(Motion.exit()) { if (forward) -it / 2 else it / 2 } + fadeOut(Motion.exit()))
-                                            .using(SizeTransform(clip = false))
-                                    },
-                                    label = "title",
-                                ) { range ->
-                                    Text(rangeTitle(range, today), maxLines = 1)
+                            // The tasks list isn't a stretch of dates, so it has no month picker.
+                            if (tasksView) {
+                                Text("Tasks", maxLines = 1, modifier = Modifier.padding(start = 4.dp))
+                            } else {
+                                val arrowRotation by animateFloatAsState(if (pickerOpen) 180f else 0f, label = "arrow")
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { pickerOpen = !pickerOpen }
+                                        .padding(start = 4.dp, end = 2.dp),
+                                ) {
+                                    // The month name rolls up when moving forward in time and down when going back.
+                                    AnimatedContent(
+                                        targetState = visibleRange,
+                                        contentKey = { rangeTitle(it, today) },
+                                        transitionSpec = {
+                                            val forward = targetState.start > initialState.start
+                                            (slideInVertically(Motion.enter()) { if (forward) it / 2 else -it / 2 } + fadeIn(Motion.enter()))
+                                                .togetherWith(slideOutVertically(Motion.exit()) { if (forward) -it / 2 else it / 2 } + fadeOut(Motion.exit()))
+                                                .using(SizeTransform(clip = false))
+                                        },
+                                        label = "title",
+                                    ) { range ->
+                                        Text(rangeTitle(range, today), maxLines = 1)
+                                    }
+                                    Icon(
+                                        Icons.Default.ArrowDropDown,
+                                        contentDescription = if (pickerOpen) "Hide month picker" else "Show month picker",
+                                        modifier = Modifier.rotate(arrowRotation),
+                                    )
                                 }
-                                Icon(
-                                    Icons.Default.ArrowDropDown,
-                                    contentDescription = if (pickerOpen) "Hide month picker" else "Show month picker",
-                                    modifier = Modifier.rotate(arrowRotation),
-                                )
                             }
                         },
                         actions = {
@@ -248,7 +255,7 @@ fun MainScreen(
                                 Icon(Icons.Outlined.Search, contentDescription = "Search")
                             }
                             var todayTaps by remember { mutableIntStateOf(0) }
-                            IconButton(onClick = { todayTaps++; jumpTo(today) }) {
+                            if (!tasksView) IconButton(onClick = { todayTaps++; jumpTo(today) }) {
                                 TodayIcon(today, todayTaps)
                             }
                         },
@@ -273,7 +280,7 @@ fun MainScreen(
                         )
                         .fillMaxSize(),
                 ) {
-                    AnimatedVisibility(pickerOpen) {
+                    AnimatedVisibility(pickerOpen && !tasksView) {
                         Column {
                             MiniMonth(
                                 selectedDate = selectedDate,
@@ -307,6 +314,21 @@ fun MainScreen(
                                     onOpenEvent = openEvent,
                                     onOpenDay = openDay,
                                     onToggleTask = { viewModel.setTaskCompleted(it, !it.completed) },
+                                )
+                                CalendarView.TASKS -> TasksView(
+                                    index = index,
+                                    today = today,
+                                    use24h = settings.use24Hour,
+                                    onOpenTask = openEvent,
+                                    onToggleTask = { task, done ->
+                                        viewModel.setTaskCompleted(task, done)
+                                        // A ticked task leaves its date for the folded Completed section, so offer a way back.
+                                        snackbars.currentSnackbarData?.dismiss()
+                                        if (done) scope.launch {
+                                            val result = snackbars.showSnackbar("Task completed", actionLabel = "Undo", duration = SnackbarDuration.Short)
+                                            if (result == SnackbarResult.ActionPerformed) viewModel.setTaskCompleted(task, false)
+                                        }
+                                    },
                                 )
                                 CalendarView.MONTH -> Box(Modifier.padding(bottom = navInset)) {
                                     MonthView(
@@ -362,12 +384,14 @@ fun MainScreen(
             }
             if (quickAddOpen) {
                 // A time without a day goes on the day being viewed, unless that day is already past.
+                // The tasks list shows no day, so there it goes on today.
+                val defaultDate = if (tasksView) today else maxOf(selectedDate, today)
                 QuickAddSheet(
-                    defaultDate = maxOf(selectedDate, today),
+                    defaultDate = defaultDate,
                     onDismiss = { quickAddOpen = false },
                     onSaved = { link, message, date ->
                         quickAddOpen = false
-                        jumpTo(date)
+                        if (!tasksView) jumpTo(date)
                         scope.launch {
                             val result = snackbars.showSnackbar(message, actionLabel = "View", duration = SnackbarDuration.Short)
                             if (result == SnackbarResult.ActionPerformed) onOpenEvent(link)
@@ -375,9 +399,10 @@ fun MainScreen(
                     },
                     onMoreOptions = { text, task, calendarId, people ->
                         quickAddOpen = false
-                        onMoreOptions(maxOf(selectedDate, today), task, text, calendarId, people)
+                        onMoreOptions(defaultDate, task, text, calendarId, people)
                     },
                     viewModel = viewModel(factory = QuickAddViewModel.Factory),
+                    initialTask = true.takeIf { tasksView },
                     // Queues behind the "added" snackbar instead of a toast covering it.
                     onClockAlarmMessage = { message ->
                         scope.launch { snackbars.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Long) }
@@ -388,14 +413,14 @@ fun MainScreen(
     }
 }
 
-/** How much time a view shows, from a single day up to a month. Schedule isn't on this scale. */
+/** How much time a view shows, from a single day up to a month. Schedule and Tasks aren't on this scale. */
 private val CalendarView.span: Int?
     get() = when (this) {
         CalendarView.DAY -> 0
         CalendarView.THREE_DAY -> 1
         CalendarView.WEEK -> 2
         CalendarView.MONTH -> 3
-        CalendarView.SCHEDULE -> null
+        CalendarView.SCHEDULE, CalendarView.TASKS -> null
     }
 
 /**

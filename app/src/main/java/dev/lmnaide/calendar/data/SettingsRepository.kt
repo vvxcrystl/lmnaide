@@ -13,7 +13,7 @@ import java.util.Locale
 
 enum class ThemeMode { SYSTEM, LIGHT, DARK }
 
-enum class CalendarView { SCHEDULE, DAY, THREE_DAY, WEEK, MONTH }
+enum class CalendarView { SCHEDULE, DAY, THREE_DAY, WEEK, MONTH, TASKS }
 
 data class Settings(
     val themeMode: ThemeMode = ThemeMode.SYSTEM,

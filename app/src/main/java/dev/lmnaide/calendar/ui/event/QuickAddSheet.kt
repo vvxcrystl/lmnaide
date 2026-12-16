@@ -133,6 +133,8 @@ fun QuickAddSheet(
     onMoreOptions: (text: String, task: Boolean, calendarId: Long?, people: String) -> Unit,
     viewModel: QuickAddViewModel,
     initialText: String = "",
+    /** Starts on Task or Event instead of letting the wording pick. */
+    initialTask: Boolean? = null,
     onClockAlarmMessage: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -148,7 +150,7 @@ fun QuickAddSheet(
     val people = remember(peopleJson) { Converters().stringToPeople(peopleJson) }
     var input by rememberSaveable { mutableStateOf(initialText) }
     // Null until a chip is tapped; until then the wording decides.
-    var taskChoice by rememberSaveable { mutableStateOf<Boolean?>(null) }
+    var taskChoice by rememberSaveable { mutableStateOf(initialTask) }
     val isTask = taskChoice ?: SmartEventParser.looksLikeTask(input)
     val result = remember(input, now, isTask, defaultDate) {
         SmartEventParser.parse(input, today, settings.defaultDurationMinutes, task = isTask, defaultDate = defaultDate, now = now)
