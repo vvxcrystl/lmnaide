@@ -429,6 +429,17 @@ private fun DayColumn(
                 )
             },
     ) {
+        // The now line runs under the events so it never strikes through a title; its dot stays on top.
+        val nowY = minutesToDp(now.hour * 60 + now.minute)
+        if (isToday) {
+            Box(
+                Modifier
+                    .offset(y = nowY - 1.dp)
+                    .fillMaxWidth()
+                    .height(2.dp)
+                    .background(MaterialTheme.colorScheme.primary),
+            )
+        }
         placed.forEach { p ->
             val columnWidth = maxWidth / p.columns
             val height = minutesToDp(p.endMin - p.startMin)
@@ -522,21 +533,12 @@ private fun DayColumn(
         }
 
         if (isToday) {
-            val y = minutesToDp(now.hour * 60 + now.minute)
-            val color = MaterialTheme.colorScheme.primary
             Box(
                 Modifier
-                    .offset(y = y - 1.dp)
-                    .fillMaxWidth()
-                    .height(2.dp)
-                    .background(color),
-            )
-            Box(
-                Modifier
-                    .offset(x = (-5).dp, y = y - 5.dp)
+                    .offset(x = (-5).dp, y = nowY - 5.dp)
                     .size(10.dp)
                     .clip(CircleShape)
-                    .background(color),
+                    .background(MaterialTheme.colorScheme.primary),
             )
         }
     }

@@ -115,11 +115,12 @@ Radius follows hierarchy: the denser and smaller the element, the tighter the co
 | Month | 26dp date header, 17dp chips with 1dp gaps. When a cell overflows, its last row becomes "+N" |
 | Schedule | 52dp date column, 112dp month banners, 6dp gaps between cards |
 | Mini month | 40dp rows, 32dp date circles, 4dp event dots |
+| Tasks | 56dp rows, 20dp margin, check circle in a 48dp target |
 
 - **Overlapping events** sit side by side in columns, and widen into free columns to their right.
 - **Multi-day and all-day items** span across days as bars.
 - **Today** gets a filled primary circle behind the date. A selected date uses primaryContainer.
-- **Now line:** 2dp primary line with a 10dp dot, on today only.
+- **Now line:** 2dp primary line with a 10dp dot, on today only. The line runs under event blocks so it never crosses a title; the dot sits on top.
 - **Compact mode:** grid columns narrower than 64dp switch to smaller text and show only the start time.
 
 ## Components
@@ -134,7 +135,18 @@ Chips are solid fills in the event's color with contrasting text, like Google's.
 | `EventBar` | All-day lanes, month grid | One clipped line |
 | `EventCard` | Schedule, search | Title, time, location on its own line, importance pill on the right |
 
-Tasks add a **check circle** in front of the title: an outline when open, filled when done. Done tasks are struck through and faded. Importance shows as a **9dp dot ringed in the chip's text color** on blocks and bars (so it stays visible on a same-colored chip), and as a **labeled pill** on cards and the event page.
+Tasks add a **check circle** in front of the title: an outline when open, filled when done. Done tasks are struck through and faded. Importance shows as a **9dp dot ringed in the chip's text color** after the title on blocks and bars (so it stays visible on a same-colored chip and isn't mistaken for a check circle), and as a **labeled pill** on cards and the event page.
+
+A grid block with room for only one line centers it with no vertical padding, so short tasks aren't cut off at the bottom.
+
+### Tasks view (`ui/main/TasksView.kt`)
+
+A list of every task in the visible calendars, opened from the drawer like the other views. It ignores the drawer's Tasks checkbox, which only hides tasks from the calendar views.
+
+- Sections in titleSmall: "Overdue" in error, then "Today", "Tomorrow" and dates ("Thu, Dec 18") in primary. Each row has a check circle in the task's color that ticks it in place, the title in bodyLarge, and a bodyMedium line with the date (overdue and completed only), time and repeat rule.
+- A repeating task shows its next open occurrence, plus its latest missed one from the last 30 days.
+- "Completed (N)" folds away tasks completed in the last 30 days. Ticking a task shows "Task completed" with Undo.
+- The top bar says "Tasks" with no month picker or today button, and the create button opens quick add on Task.
 
 ### Month banners (`ui/main/MonthBanner.kt`)
 
@@ -166,7 +178,7 @@ A modal bottom sheet with one large headlineSmall input ("What, and when?" / "Wh
 ### Navigation drawer
 
 surfaceContainerLow background. A primary calendar glyph with a "Calendar" wordmark, then:
-1. Views, with a pill-shaped secondaryContainer indicator on the selected one.
+1. Views (Schedule, Day, 3 days, Week, Month, Tasks), with a pill-shaped secondaryContainer indicator on the selected one.
 2. A divider, then "Calendars": checkboxes tinted with each calendar's color, plus "Tasks". Long-pressing a calendar opens its edit dialog in Manage calendars, and closing the dialog goes back to the main screen.
 3. "Manage calendars".
 4. A divider, then "Settings".

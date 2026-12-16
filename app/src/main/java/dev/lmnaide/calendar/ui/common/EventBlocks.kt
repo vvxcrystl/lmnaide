@@ -21,6 +21,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.outlined.Circle
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -37,7 +38,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -75,7 +78,7 @@ fun TaskCheck(completed: Boolean, tint: Color, size: Dp) {
  * first appearance, so scrolling a list of tasks stays still.
  */
 @Composable
-private fun AnimatedTaskCheck(completed: Boolean, tint: Color, size: Dp) {
+fun AnimatedTaskCheck(completed: Boolean, tint: Color, size: Dp) {
     val scale = remember { Animatable(1f) }
     var shown by remember { mutableStateOf(completed) }
     LaunchedEffect(completed) {
@@ -134,16 +137,22 @@ fun GridEventBlock(
     val (background, content) = chipColors(occurrence, now)
     val titleSize = if (compact) 11 else 13
     val lineHeight = titleSize + 3
+    val showTime = height >= if (compact) 56.dp else 40.dp
+    val titleLines = ((height.value - 6 - if (showTime) lineHeight else 0) / lineHeight).toInt().coerceIn(1, 4)
+    // A block with room for one line centers it without padding, so short tasks aren't cut off at the bottom.
+    val oneLine = !showTime && titleLines == 1
     Box(
         modifier
             .clip(RoundedCornerShape(if (compact) 6.dp else 8.dp))
             .background(background)
             .clickable(onClick = onClick),
+        contentAlignment = if (oneLine) Alignment.CenterStart else Alignment.TopStart,
     ) {
-        Column(Modifier.padding(horizontal = if (compact) 4.dp else 8.dp, vertical = 3.dp)) {
-            val showTime = height >= if (compact) 56.dp else 40.dp
-            val titleLines = ((height.value - 6 - if (showTime) lineHeight else 0) / lineHeight).toInt().coerceIn(1, 4)
-            Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+        Column(Modifier.padding(horizontal = if (compact) 4.dp else 8.dp, vertical = if (oneLine) 0.dp else 3.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+                verticalAlignment = if (oneLine) Alignment.CenterVertically else Alignment.Top,
+            ) {
                 if (occurrence.event.createdProgrammatically) ApiOriginTag(tint = content)
                 if (occurrence.isTask) {
                     TaskCheck(occurrence.completed, content, size = (titleSize + 1).dp)
@@ -157,9 +166,10 @@ fun GridEventBlock(
                     textDecoration = occurrence.titleDecoration(),
                     maxLines = titleLines,
                     overflow = TextOverflow.Ellipsis,
+                    style = LocalTextStyle.current.merge(TightLines),
                     modifier = Modifier.weight(1f),
                 )
-                if (!compact) occurrence.event.importance?.let { ImportanceDot(it, content, Modifier.padding(top = 3.dp)) }
+                if (!compact) occurrence.event.importance?.let { ImportanceDot(it, content, Modifier.padding(top = if (oneLine) 0.dp else 3.dp)) }
             }
             if (showTime) {
                 Text(
@@ -178,6 +188,9 @@ fun GridEventBlock(
         }
     }
 }
+
+/** Drops the spacing line height adds above the first line and below the last, so text fits short chips. */
+private val TightLines = TextStyle(lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.Both))
 
 /** A one-line chip for all-day lanes and the month grid. */
 @Composable
@@ -198,7 +211,6 @@ fun EventBar(
         contentAlignment = Alignment.CenterStart,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            occurrence.event.importance?.let { ImportanceDot(it, content, size = 7.dp) }
             if (occurrence.event.createdProgrammatically) ApiOriginTag(tint = content)
             if (occurrence.isTask) TaskCheck(occurrence.completed, content, size = fontSize.dp)
             Text(
@@ -210,7 +222,11 @@ fun EventBar(
                 textDecoration = occurrence.titleDecoration(),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
+                style = LocalTextStyle.current.merge(TightLines),
+                modifier = Modifier.weight(1f, fill = false),
             )
+            // After the title, as on grid blocks, so it isn't read as a second check circle in front of a task.
+            occurrence.event.importance?.let { ImportanceDot(it, content, size = 7.dp) }
         }
     }
 }

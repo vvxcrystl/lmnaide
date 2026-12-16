@@ -15,6 +15,11 @@ class EventIndex(
         calendarsById[it.calendarId]?.visible == true && (showTasks || !it.isTask)
     }
 
+    // The tasks list ignores the Tasks toggle, which only hides tasks from the calendar views.
+    private val visibleTasks = events.filter { it.isTask && calendarsById[it.calendarId]?.visible == true }
+
+    fun tasks(today: LocalDate): TaskList = TaskList.build(visibleTasks, calendarsById, today)
+
     fun occurrences(from: LocalDate, to: LocalDate): List<Occurrence> =
         visibleEvents
             .flatMap { event ->

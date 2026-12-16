@@ -18,6 +18,7 @@ import androidx.compose.material.icons.outlined.CalendarViewMonth
 import androidx.compose.material.icons.outlined.CalendarViewWeek
 import androidx.compose.material.icons.outlined.EditCalendar
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.TaskAlt
 import androidx.compose.material.icons.outlined.ViewAgenda
 import androidx.compose.material.icons.outlined.ViewColumn
 import androidx.compose.material.icons.outlined.ViewDay
@@ -54,6 +55,7 @@ val CalendarView.label: String
         CalendarView.THREE_DAY -> "3 days"
         CalendarView.WEEK -> "Week"
         CalendarView.MONTH -> "Month"
+        CalendarView.TASKS -> "Tasks"
     }
 
 private val CalendarView.icon: ImageVector
@@ -63,6 +65,7 @@ private val CalendarView.icon: ImageVector
         CalendarView.THREE_DAY -> Icons.Outlined.ViewColumn
         CalendarView.WEEK -> Icons.Outlined.CalendarViewWeek
         CalendarView.MONTH -> Icons.Outlined.CalendarViewMonth
+        CalendarView.TASKS -> Icons.Outlined.TaskAlt
     }
 
 private val ItemShape = CircleShape
