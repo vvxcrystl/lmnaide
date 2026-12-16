@@ -183,7 +183,7 @@ fun QuickAddSheet(
             // Widget and shared-text hosts finish in onSaved, so the request goes first.
             scope.launch {
                 val hide = launch { sheetState.hide() }
-                val clockMessage = requestClockAlarm(context, link)
+                val clockMessage = sendClockAlarms(context, link)
                 hide.join()
                 onSaved(link, message, d.start.toLocalDate())
                 clockMessage?.let { onClockAlarmMessage?.invoke(it) ?: showClockAlarmMessage(context, it) }
