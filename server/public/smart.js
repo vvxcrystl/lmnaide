@@ -251,12 +251,14 @@ export function parse(
     endTime = null;
   if (range && task)
     return problem("Use one due time for a task, for example “by 9pm today”.");
+  const isToday = sameDay(date ?? defaultDate, today);
+  const nowHour = today.getHours();
   if (range) {
     if (durationMatch) return problem("Use either an end time or a duration.");
     const first = range[1].trim();
     const last = range[2].trim();
     const suffix = /(am|pm)$/i.exec(last)?.[0].toLowerCase() ?? null;
-    startTime = clock(first, suffix) ?? likelyTime(bareHour(first));
+    startTime = clock(first, suffix) ?? likelyTime(bareHour(first), isToday, nowHour);
     if (startTime == null)
       return problem("Check the start time, for example “3 to 5pm”.");
     // A bare end hour is the next one after the start: 9 to 5 means 9am to 5pm.
@@ -306,7 +308,7 @@ export function parse(
     ).exec(text);
     if (single) {
       const raw = single[1] || single[2];
-      startTime = clock(raw) ?? likelyTime(bareHour(raw));
+      startTime = clock(raw) ?? likelyTime(bareHour(raw), isToday, nowHour);
       if (startTime == null)
         return problem("Check the time, or use 24-hour time like “15:00”.");
       remove(single);
@@ -451,9 +453,13 @@ const bareHour = (raw) => {
   return n <= 23 ? n : null;
 };
 
-/** 7 to 11 are mornings, 12 is noon, and 1 to 6 are afternoons; past 12 is already 24-hour. */
-const likelyTime = (hour) =>
-  hour == null ? null : hour >= 1 && hour <= 6 ? (hour + 12) * 60 : hour * 60;
+/** 7 to 11 are mornings (or PM when scheduling today in the afternoon), 12 is noon, 1 to 6 are PM. */
+const likelyTime = (hour, isToday = false, nowHour = 0) =>
+  hour == null
+    ? null
+    : (hour >= 1 && hour <= 6) || (hour >= 7 && hour <= 11 && isToday && nowHour >= 12)
+      ? (hour + 12) * 60
+      : hour * 60;
 
 /** The first time after [start] with this hour on the clock face, wrapping past midnight if needed. */
 function nextAfter(hour, start) {

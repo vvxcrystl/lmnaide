@@ -3,6 +3,7 @@ package dev.lmnaide.calendar.domain
 import dev.lmnaide.calendar.data.CalendarEntity
 import dev.lmnaide.calendar.data.EventEntity
 import dev.lmnaide.calendar.data.EventKind
+import dev.lmnaide.calendar.data.Importance
 import dev.lmnaide.calendar.data.Recurrence
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -26,11 +27,12 @@ class TaskListTest {
         completions: List<LocalDate> = emptyList(),
         calendarId: Long = personal.id,
         allDay: Boolean = false,
+        importance: Importance? = null,
     ): EventEntity {
         val at = EventEntity.toStored(due.atTime(hour, 0), allDay, zone)
         return EventEntity(
             id = nextId++, calendarId = calendarId, title = title, start = at, end = at, allDay = allDay,
-            kind = EventKind.TASK, recurrence = recurrence, completions = completions.map { it.toEpochDay() },
+            kind = EventKind.TASK, importance = importance, recurrence = recurrence, completions = completions.map { it.toEpochDay() },
         )
     }
 
@@ -76,5 +78,24 @@ class TaskListTest {
         assertEquals(listOf(today.plusDays(1)), list.upcoming.map { it.first })
         assertEquals(listOf(today, today.minusDays(3)), list.completed.map { it.startDate })
         assertTrue(list.completed.all { it.completed })
+    }
+
+    @Test fun ordersTasksByImportanceThenSoonerTime() {
+        val tasks = listOf(
+            task("Overdue none older", today.minusDays(5), hour = 8),
+            task("Overdue high newer", today.minusDays(1), hour = 10, importance = Importance.HIGH),
+            task("Today none 9am", today, hour = 9),
+            task("Today high 6pm", today, hour = 18, importance = Importance.HIGH),
+            task("Today high 2pm", today, hour = 14, importance = Importance.HIGH),
+            task("Today high all-day", today, allDay = true, importance = Importance.HIGH),
+            task("Today med 10am", today, hour = 10, importance = Importance.MEDIUM),
+        )
+        val list = TaskList.build(tasks, mapOf(personal.id to personal), today, zone)
+
+        assertEquals(listOf("Overdue high newer", "Overdue none older"), titles(list.overdue))
+        assertEquals(
+            listOf("Today high 2pm", "Today high 6pm", "Today high all-day", "Today med 10am", "Today none 9am"),
+            titles(list.upcoming.single().second),
+        )
     }
 }

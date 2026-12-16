@@ -167,6 +167,7 @@ object SmartEventParser {
             if (amount !in 1..10080 || duration !in 1..10080) return problem("Use a duration between 1 minute and 7 days.")
             remove(durationMatch)
         }
+        val isToday = (date ?: defaultDate) == now.toLocalDate()
         val range = regex("(?<![\\w:])(?:from\\s+|at\\s+)?($CLOCK)\\s*(?:to|[-–])\\s*($CLOCK)(?![\\w:])").find(text)
         var startTime: LocalTime? = null
         var endTime: LocalTime? = null
@@ -176,7 +177,7 @@ object SmartEventParser {
             val first = range.groupValues[1].trim()
             val last = range.groupValues[2].trim()
             val suffix = regex("(am|pm)$").find(last)?.value?.lowercase(Locale.US)
-            startTime = clock(first, suffix) ?: bareHour(first)?.let(::likelyTime)
+            startTime = clock(first, suffix) ?: bareHour(first)?.let { likelyTime(it, isToday, now.toLocalTime()) }
                 ?: return problem("Check the start time, for example “3 to 5pm”.")
             // A bare end hour is the next one after the start: 9 to 5 means 9am to 5pm.
             endTime = clock(last) ?: bareHour(last)?.let { nextAfter(it, startTime) }
@@ -199,7 +200,7 @@ object SmartEventParser {
             val single = regex("\\b$timePrefix\\s+($CLOCK)(?![\\w:])|(?<![\\w:])((?:\\d{1,2}(?::\\d{2})?\\s*(?:am|pm)|\\d{1,2}:\\d{2}|noon|midnight))(?![\\w:])").find(text)
             if (single != null) {
                 val raw = single.groupValues[1].ifEmpty { single.groupValues[2] }
-                startTime = clock(raw) ?: bareHour(raw)?.let(::likelyTime)
+                startTime = clock(raw) ?: bareHour(raw)?.let { likelyTime(it, isToday, now.toLocalTime()) }
                     ?: return problem("Check the time, or use 24-hour time like “15:00”.")
                 remove(single)
             }
@@ -312,11 +313,13 @@ object SmartEventParser {
     private fun bareHour(raw: String): Int? = raw.trim().toIntOrNull()?.takeIf { it in 0..23 }
 
     /**
-     * Guesses am or pm for a bare hour the way people usually mean it: 7 to 11 are mornings,
-     * 12 is noon, and 1 to 6 are afternoons. Hours past 12 are already 24-hour times.
+     * Guesses am or pm for a bare hour the way people usually mean it: 7 to 11 are mornings
+     * (or evenings when scheduling for today in the afternoon), 12 is noon, and 1 to 6 are
+     * afternoons. Hours past 12 are already 24-hour times.
      */
-    private fun likelyTime(hour: Int): LocalTime = when (hour) {
-        in 1..6 -> LocalTime.of(hour + 12, 0)
+    private fun likelyTime(hour: Int, isToday: Boolean, now: LocalTime): LocalTime = when {
+        hour in 1..6 -> LocalTime.of(hour + 12, 0)
+        hour in 7..11 && isToday && now.hour >= 12 -> LocalTime.of(hour + 12, 0)
         else -> LocalTime.of(hour, 0)
     }
 

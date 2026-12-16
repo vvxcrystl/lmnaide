@@ -217,4 +217,17 @@ class SmartEventParserTest {
         check("Breakfast tomorrow at 8", "Breakfast", "2026-10-09T08:00", "2026-10-09T09:00")
         check("Lunch tomorrow at 12", "Lunch", "2026-10-09T12:00", "2026-10-09T13:00")
     }
+
+    @Test fun bareHoursTodayDefaultToPmInTheAfternoon() {
+        val afternoon = LocalDateTime.of(2026, 10, 8, 17, 0)
+        val morning = LocalDateTime.of(2026, 10, 8, 9, 0)
+        val lunchPm = (SmartEventParser.parse("Lunch at 7 today", today, now = afternoon) as SmartEventResult.Success).event
+        assertEquals(LocalDateTime.parse("2026-10-08T19:00"), lunchPm.start)
+        val implicitToday = (SmartEventParser.parse("Dinner at 8", today, now = afternoon) as SmartEventResult.Success).event
+        assertEquals(LocalDateTime.parse("2026-10-08T20:00"), implicitToday.start)
+        val tomorrowAm = (SmartEventParser.parse("Breakfast at 7 tomorrow", today, now = afternoon) as SmartEventResult.Success).event
+        assertEquals(LocalDateTime.parse("2026-10-09T07:00"), tomorrowAm.start)
+        val morningAm = (SmartEventParser.parse("Standup at 10 today", today, now = morning) as SmartEventResult.Success).event
+        assertEquals(LocalDateTime.parse("2026-10-08T10:00"), morningAm.start)
+    }
 }

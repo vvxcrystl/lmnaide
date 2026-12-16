@@ -108,7 +108,12 @@ class SmartTaskParserTest {
         checkTask("Meeting in a room at 3pm", "Meeting in a room", "2026-10-08T15:00")
     }
     @Test fun bareDueHoursGuessAmOrPm() {
-        assertEquals(LocalDateTime.of(2026,10,8,9,0), task("Call doctor by 9 today").start)
-        assertEquals(LocalDateTime.of(2026,10,9,17,0), task("Pay rent by 5 tomorrow").start)
+        val morning = LocalDateTime.of(2026, 10, 8, 8, 0)
+        val afternoon = LocalDateTime.of(2026, 10, 8, 17, 0)
+        val morningTask = (SmartEventParser.parse("Call doctor by 9 today", today, task = true, now = morning) as SmartEventResult.Success).event
+        val afternoonTask = (SmartEventParser.parse("Call doctor by 9 today", today, task = true, now = afternoon) as SmartEventResult.Success).event
+        assertEquals(LocalDateTime.of(2026, 10, 8, 9, 0), morningTask.start)
+        assertEquals(LocalDateTime.of(2026, 10, 8, 21, 0), afternoonTask.start)
+        assertEquals(LocalDateTime.of(2026, 10, 9, 17, 0), task("Pay rent by 5 tomorrow").start)
     }
 }

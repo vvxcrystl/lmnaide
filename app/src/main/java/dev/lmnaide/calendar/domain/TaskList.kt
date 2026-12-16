@@ -2,6 +2,7 @@ package dev.lmnaide.calendar.domain
 
 import dev.lmnaide.calendar.data.CalendarEntity
 import dev.lmnaide.calendar.data.EventEntity
+import dev.lmnaide.calendar.data.Importance
 import dev.lmnaide.calendar.data.Recurrence
 import java.time.LocalDate
 import java.time.ZoneId
@@ -22,6 +23,21 @@ data class TaskList(
 
         /** How far ahead a repeating task's next occurrence is looked for. */
         private const val LOOKAHEAD_YEARS = 5L
+
+        /** High to None, then sooner due date/time first (timed before untimed on the same day). */
+        private val TaskOrder: Comparator<Occurrence> =
+            compareBy<Occurrence> {
+                when (it.event.importance) {
+                    Importance.HIGH -> 0
+                    Importance.MEDIUM -> 1
+                    Importance.LOW -> 2
+                    null -> 3
+                }
+            }
+                .thenBy { it.startDate }
+                .thenBy { it.allDay }
+                .thenBy { it.start }
+                .thenBy { it.event.title }
 
         fun build(
             tasks: List<EventEntity>,
@@ -55,12 +71,13 @@ data class TaskList(
                     completed += expand(recent, lastCompletion).filter { it.completed }
                 }
             }
-            // By day first: the usual order puts all-day items ahead of every timed one, even an earlier day's.
-            open.sortWith(compareBy<Occurrence> { it.startDate }.then(EventIndex.OccurrenceOrder))
             val (overdue, ahead) = open.partition { it.startDate < today }
             return TaskList(
-                overdue = overdue,
-                upcoming = ahead.groupBy { it.startDate }.toList(),
+                overdue = overdue.sortedWith(TaskOrder),
+                upcoming = ahead
+                    .groupBy { it.startDate }
+                    .toSortedMap()
+                    .map { (date, items) -> date to items.sortedWith(TaskOrder) },
                 completed = completed.sortedWith(compareByDescending<Occurrence> { it.start }.thenBy { it.event.title }),
             )
         }
