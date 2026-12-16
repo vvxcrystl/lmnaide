@@ -16,7 +16,6 @@ class EventIndex(
         calendarsById[it.calendarId]?.visible == true && (showTasks || !it.isTask)
     }
 
-    /** Occurrences by start date, then in [OccurrenceOrder] within each date. */
     fun occurrences(from: LocalDate, to: LocalDate): List<Occurrence> =
         visibleEvents
             .flatMap { event ->

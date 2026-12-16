@@ -63,6 +63,10 @@ Importance is the one place where color carries an urgency meaning, so these thr
 
 No importance is a valid state: an item with none shows no mark. An event with importance and no color of its own is filled with its importance color. Never use these three colors for anything else (for example as an error color or a decoration), and never show importance by color alone. It always comes with a label or a dedicated shape.
 
+Within each day, lists show High first, then Medium, Low and items with no importance. Within a level, all-day items come first, followed by timed items in start order. Schedule hides the current-time line when it would put an upcoming item above a past one.
+
+Grid blocks stay at their scheduled times. When events start together, the more important one takes the left column. In month and all-day rows, the more important item gets the higher available row on its start date.
+
 ## Typography
 
 **Google Sans Flex** (bundled, SIL OFL) is the only typeface. The weight and optical-size axes do all the work, so there is no second family and no monospace.
@@ -119,8 +123,7 @@ Radius follows hierarchy: the denser and smaller the element, the tighter the co
 - **Overlapping events** sit side by side in columns, and widen into free columns to their right.
 - **Multi-day and all-day items** span across days as bars.
 - **Today** gets a filled primary circle behind the date. A selected date uses primaryContainer.
-- **Order within a day:** High, Medium, Low, then items with no importance. Within a level, all-day items come first, then by start time. Days stay in date order and the hour grid keeps events at their times. Of events starting at the same time, the more important one takes the left column. In all-day and month lanes, it takes the higher lane on the day it starts.
-- **Now line:** 2dp primary line with a 10dp dot, on today only. In Schedule it sits between untimed or started items and upcoming ones. When importance order mixes the two, Schedule leaves it out.
+- **Now line:** 2dp primary line with a 10dp dot, on today only.
 - **Compact mode:** grid columns narrower than 64dp switch to smaller text and show only the start time.
 
 ## Components
