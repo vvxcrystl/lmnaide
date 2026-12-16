@@ -4,20 +4,9 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.widget.Toast
 import androidx.activity.ComponentActivity
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Alarm
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.lifecycleScope
 import dev.lmnaide.calendar.container
 import dev.lmnaide.calendar.reminders.ClockAlarmController
@@ -83,25 +72,6 @@ fun rememberClockAlarmRequester(): (link: EventLink, edited: Boolean) -> Unit {
             }
         }
         requester
-    }
-}
-
-/** One muted line under a High importance choice. The event page shows the alarm's actual time and status. */
-@Composable
-fun ClockAlarmNote(modifier: Modifier = Modifier) {
-    Row(modifier, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        Icon(
-            Icons.Outlined.Alarm,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 1.dp).size(14.dp),
-        )
-        Text(
-            "Adds Clock alarms 30 min before and at each notification time, a day ahead. " +
-                "Clock won't follow later edits, so change or delete alarms there.",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

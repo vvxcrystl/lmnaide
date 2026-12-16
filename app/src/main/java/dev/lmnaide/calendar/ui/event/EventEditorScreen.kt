@@ -399,7 +399,7 @@ private fun KindSelector(kind: EventKind, onSelect: (EventKind) -> Unit) {
 
 /** None, then Low, Medium and High, each marked with its color. */
 @Composable
-internal fun ImportanceSelector(importance: Importance?, label: String = "Importance", showClockNote: Boolean = true, onSelect: (Importance?) -> Unit) {
+internal fun ImportanceSelector(importance: Importance?, label: String = "Importance", onSelect: (Importance?) -> Unit) {
     Column {
         Text(label, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(bottom = 8.dp))
         ImportanceCarousel(importance, onSelect)
@@ -417,7 +417,6 @@ internal fun ImportanceSelector(importance: Importance?, label: String = "Import
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
-        if (importance == Importance.HIGH && showClockNote) ClockAlarmNote(Modifier.padding(top = 6.dp))
     }
 }
 

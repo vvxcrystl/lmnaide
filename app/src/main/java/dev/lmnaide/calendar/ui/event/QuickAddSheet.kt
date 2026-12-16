@@ -292,7 +292,6 @@ fun QuickAddSheet(
                                 ImportanceMenu(importance) { picked -> importanceChoice = picked?.ordinal ?: IMPORTANCE_NONE }
                             }
                         }
-                        if (importance == Importance.HIGH) ClockAlarmNote()
                     }
                     Preview.Problem -> PreviewRow(
                         Icons.Outlined.Info,
