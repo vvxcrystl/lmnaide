@@ -168,7 +168,7 @@ fun TimeGridView(
         delay(1_000)
         if (drag === committed) drag = null
     }
-    DragAutoScroll(drag?.takeIf { it.dropped == null }, scroll)
+    DragAutoScroll(drag?.takeIf { it.hasMoved && it.dropped == null }, scroll)
 
     HorizontalPager(state = pagerState, key = { it }) { page ->
         val range = paging.rangeOf(page)
@@ -220,6 +220,7 @@ fun TimeGridView(
 private class EventDrag(val occurrence: Occurrence, val fromDate: LocalDate, val grabY: Float) {
     var toDate by mutableStateOf(fromDate)
     var y by mutableFloatStateOf(grabY)
+    var hasMoved by mutableStateOf(false)
 
     /** The new start once the event is let go somewhere new. */
     var dropped by mutableStateOf<LocalDateTime?>(null)
@@ -605,6 +606,8 @@ private fun DayColumn(
                     onDrag = { change, _ ->
                         moving?.let { m ->
                             change.consume()
+                            // A stationary hold near an edge must not start scrolling the calendar.
+                            if (kotlin.math.abs(change.position.y - m.grabY) > viewConfiguration.touchSlop) m.hasMoved = true
                             val column = floor(change.position.x / size.width).toLong()
                             val pageDates = currentPageDates
                             m.toDate = date.plusDays(column).coerceIn(pageDates.start, pageDates.endInclusive)
