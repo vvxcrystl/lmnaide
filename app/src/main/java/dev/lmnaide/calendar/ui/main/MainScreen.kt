@@ -172,6 +172,7 @@ fun MainScreen(
                 showTasks = settings.showTasks,
                 onToggleTasks = viewModel::toggleTasks,
                 onSelectView = { view ->
+                    if (view == CalendarView.TASKS) pickerOpen = false
                     returnView = null
                     closeDrawerThen { viewModel.setView(view) }
                 },
