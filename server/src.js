@@ -14,6 +14,7 @@ import { dirname, join, resolve, sep, extname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { toICalendar } from "./public/calendar-export.js";
 import { createOidcClient, oidcConfig, randomToken, s256 } from "./oidc.js";
+import { createMcpHandler, initMcpSchema } from "./mcp.js";
 const scrypt = promisify(scryptCallback);
 const hash = (value) => createHash("sha256").update(value).digest("hex");
 const MIN_EVENT_TIME = Date.UTC(1900, 0, 1);
@@ -342,6 +343,7 @@ export function createApp({
   // stays off full table scans.
   db.exec(`CREATE INDEX IF NOT EXISTS operations_created ON operations(created);
     CREATE INDEX IF NOT EXISTS history_created ON history(created);`);
+  initMcpSchema(db);
   const limits = new Map();
   // Sliding one-minute buckets used for authentication and sync rate limits.
   // Entries expire from the map on a sweep that runs once the map grows past
@@ -552,6 +554,537 @@ export function createApp({
     return run;
   };
   const publicDir = join(dirname(fileURLToPath(import.meta.url)), "public");
+  const verifyPassword = async (req, rawEmail, rawPassword) => {
+    const ipKey = ipBucketKey(clientIp(req, trustedProxyNets));
+    takeLimit(`ip:${ipKey}`, 30);
+    const email = typeof rawEmail === "string" ? rawEmail.trim().toLowerCase() : "";
+    if (
+      email.length > 254 ||
+      !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+      typeof rawPassword !== "string" ||
+      rawPassword.length < 10 ||
+      rawPassword.length > 256
+    )
+      fail(400, "Use an email address and a password of 10–256 characters.");
+    const accountKey = `account:${ipKey}/${email}`;
+    accountBlock(accountKey, 10);
+    const user = db.prepare("SELECT * FROM users WHERE email=?").get(email);
+    const usable = /^[0-9a-f]{32}(?:[0-9a-f]{32})?:[0-9a-f]{128}$/.test(user?.password ?? "");
+    const [salt, stored] = (
+      usable ? user.password : `${"0".repeat(64)}:${"0".repeat(128)}`
+    ).split(":");
+    const key = await scrypt(rawPassword, salt, 64);
+    if (!timingSafeEqual(key, Buffer.from(stored, "hex")) || !usable) {
+      takeLimit(accountKey, 10);
+      fail(401, "Email or password is incorrect.");
+    }
+    return user;
+  };
+  const apiGet = (userId, kind, id) => {
+    const current = db.prepare(
+      "SELECT * FROM records WHERE userId=? AND kind=? AND id=?",
+    ).get(userId, kind, id);
+    if (!current || current.deleted) fail(404, "Not found");
+    return encode(current);
+  };
+  const apiList = (userId, kind, { cursor = 0, limit = 100, calendarId = null } = {}) => {
+    if (!Number.isSafeInteger(cursor) || cursor < 0 ||
+        !Number.isSafeInteger(limit) || limit < 1 || limit > 500)
+      fail(400, "Invalid pagination");
+    const rows = db.prepare(
+      `SELECT * FROM records WHERE userId=? AND kind=? AND deleted=0 AND version>?
+       ${calendarId !== null ? "AND json_extract(data,'$.calendarId')=?" : ""}
+       ORDER BY version LIMIT ?`,
+    ).all(userId, kind, cursor, ...(calendarId !== null ? [calendarId] : []), limit + 1);
+    const page = [];
+    let bytes = 100; // Envelope and comma overhead, within the sync response budget.
+    for (const row of rows.slice(0, limit)) {
+      const record = encode(row);
+      const size = Buffer.byteLength(JSON.stringify(record)) + 1;
+      if (page.length && bytes + size > 1024 * 1024) break;
+      page.push(record);
+      bytes += size;
+    }
+    const more = rows.length > page.length;
+    return { records: page, more, nextCursor: page.at(-1)?.version ?? cursor };
+  };
+  const applySync = (userId, b, apiWrite = null) => {
+    takeLimit(`sync:${userId}`, 90);
+    if (!b || typeof b !== "object" || Array.isArray(b))
+      fail(400, "Invalid request");
+    if (
+      !Number.isSafeInteger(b.cursor) ||
+      b.cursor < 0 ||
+      !Array.isArray(b.changes) ||
+      b.changes.length > 1000
+    )
+      fail(400, "Invalid sync request");
+    const changes = b.changes
+      .map((c) => {
+        const operationId =
+          typeof c?.operationId === "string" ? c.operationId : undefined;
+        try {
+          if (
+            typeof c?.operationId !== "string" ||
+            !c.operationId ||
+            c.operationId.length > 250
+          )
+            fail(400, "Invalid operation");
+          if (
+            c.group !== undefined &&
+            (typeof c.group !== "string" ||
+              c.group.length < 1 ||
+              c.group.length > 250)
+          )
+            fail(400, "Invalid group");
+          return { ...c, data: validate(c) };
+        } catch (error) {
+          if (operationId !== undefined)
+            error.operationId = operationId.slice(0, 250);
+          throw error;
+        }
+      })
+      .sort(
+        (a, b) => Number(a.kind === "event") - Number(b.kind === "event"),
+      );
+    let chargeable = 0;
+    if (quotaBytes > 0) {
+      const rows = new Map();
+      const replays = new Map();
+      const batchWrites = new Set();
+      for (const c of changes) if (!c.deleted) batchWrites.add(c.kind + ":" + c.id);
+      const verdicts = [];
+      for (const c of changes) {
+        if (!replays.has(c.operationId)) {
+          replays.set(
+            c.operationId,
+            db
+              .prepare(
+                "SELECT fingerprint FROM operations WHERE userId=? AND operationId=?",
+              )
+              .get(userId, c.operationId) ?? null,
+          );
+        }
+        const prior = replays.get(c.operationId);
+        if (prior && prior.fingerprint === changeFingerprint(c)) {
+          verdicts.push("skip");
+          continue;
+        }
+        if (!c.deleted) {
+          chargeable += Buffer.byteLength(JSON.stringify(c.data)) + 600;
+          verdicts.push("charge");
+          continue;
+        }
+        const key = c.kind + ":" + c.id;
+        if (batchWrites.has(key)) {
+          chargeable += 600;
+          verdicts.push("charge");
+          continue;
+        }
+        if (!rows.has(key)) {
+          rows.set(
+            key,
+            db
+              .prepare(
+                "SELECT version, deleted FROM records WHERE userId=? AND kind=? AND id=?",
+              )
+              .get(userId, c.kind, c.id) ?? null,
+          );
+        }
+        const current = rows.get(key);
+        if (
+          current &&
+          !current.deleted &&
+          c.baseVersion === current.version
+        ) {
+          rows.set(key, { deleted: 1 });
+          verdicts.push("free");
+        } else {
+          chargeable += 600;
+          verdicts.push("charge");
+        }
+      }
+      const groupsClean = new Map();
+      for (let i = 0; i < changes.length; i++) {
+        if (!changes[i].group) continue;
+        let state = groupsClean.get(changes[i].group);
+        if (!state) groupsClean.set(changes[i].group, (state = { clean: true }));
+        if (verdicts[i] === "charge") state.clean = false;
+      }
+      for (let i = 0; i < changes.length; i++) {
+        if (verdicts[i] !== "free") continue;
+        const group = changes[i].group;
+        if (group && !groupsClean.get(group)?.clean)
+          chargeable += 600;
+      }
+    }
+    const usage = chargeable
+      ? db
+          .prepare(
+            `SELECT
+               (SELECT COALESCE(SUM(octet_length(data)),0) FROM records WHERE userId=?)
+             + (SELECT COUNT(*) FROM operations WHERE userId=?) * 400 AS bytes`,
+          )
+          .get(userId, userId).bytes
+      : 0;
+    if (chargeable && usage + chargeable * 2 > quotaBytes)
+      fail(
+        413,
+        "Storage quota is full. Delete records and sync, then retry later.",
+      );
+    const conflicts = [];
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const fingerprints = new Map();
+      const pending = new Set();
+      const requestOperations = new Map();
+      for (const c of changes) {
+        const fingerprint = changeFingerprint(c);
+        fingerprints.set(c, fingerprint);
+        const prior = db
+          .prepare(
+            "SELECT fingerprint FROM operations WHERE userId=? AND operationId=?",
+          )
+          .get(userId, c.operationId);
+        const inRequest = requestOperations.get(c.operationId);
+        if (prior && prior.fingerprint !== fingerprint)
+          fail(409, "Operation ID was reused");
+        if (inRequest && inRequest !== fingerprint)
+          fail(409, "Operation ID was reused");
+        if (!prior && !inRequest) pending.add(c);
+        requestOperations.set(c.operationId, fingerprint);
+      }
+      const applyChange = (c, operationConflicts) => {
+        const fingerprint = fingerprints.get(c);
+        const current = db
+          .prepare("SELECT * FROM records WHERE userId=? AND kind=? AND id=?")
+          .get(userId, c.kind, c.id);
+        let conflict = false;
+        if (current && c.baseVersion !== current.version) {
+          if (
+            current.deleted === Number(c.deleted) &&
+            current.data === (c.deleted ? null : JSON.stringify(c.data))
+          ) {
+            // Identical seeded records and retried semantic edits need no new version.
+          } else {
+            archive(
+              userId,
+              c.kind,
+              c.id,
+              JSON.stringify(c.data),
+              Number(c.deleted),
+              "conflict",
+            );
+            operationConflicts.push(c.id);
+            conflict = true;
+          }
+        } else {
+          if (c.kind === "event" && !c.deleted) {
+            const parent = db
+              .prepare(
+                "SELECT deleted FROM records WHERE userId=? AND kind='calendar' AND id=?",
+              )
+              .get(userId, c.data.calendarId);
+            if (!parent || parent.deleted) {
+              archive(
+                userId,
+                c.kind,
+                c.id,
+                JSON.stringify(c.data),
+                0,
+                "deleted-calendar",
+              );
+              operationConflicts.push(c.id);
+              conflict = true;
+              db.prepare(
+                "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?,?)",
+              ).run(userId, c.kind, c.id, nextVersion(), 1, null);
+            } else {
+              if (current)
+                archive(
+                  userId,
+                  c.kind,
+                  c.id,
+                  current.data,
+                  current.deleted,
+                  "previous",
+                );
+              db.prepare(
+                "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?,?)",
+              ).run(
+                userId,
+                c.kind,
+                c.id,
+                nextVersion(),
+                0,
+                JSON.stringify(c.data),
+              );
+            }
+          } else {
+            if (current)
+              archive(
+                userId,
+                c.kind,
+                c.id,
+                current.data,
+                current.deleted,
+                "previous",
+              );
+            db.prepare(
+              "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?,?)",
+            ).run(
+              userId,
+              c.kind,
+              c.id,
+              nextVersion(),
+              Number(c.deleted),
+              c.deleted ? null : JSON.stringify(c.data),
+            );
+            if (c.kind === "calendar" && c.deleted) {
+              for (const e of db
+                .prepare(
+                  "SELECT * FROM records WHERE userId=? AND kind='event' AND deleted=0 AND json_extract(data,'$.calendarId')=?",
+                )
+                .all(userId, c.id)) {
+                archive(userId, "event", e.id, e.data, 0, "calendar-deleted");
+                db.prepare(
+                  "UPDATE records SET deleted=1,data=NULL,version=? WHERE userId=? AND kind='event' AND id=?",
+                ).run(nextVersion(), userId, e.id);
+              }
+            }
+          }
+        }
+        db.prepare(
+          "INSERT INTO operations(userId,operationId,fingerprint,created) VALUES(?,?,?,?)",
+        ).run(userId, c.operationId, fingerprint, Date.now());
+        return conflict;
+      };
+      const groupMembers = new Map();
+      for (const c of changes)
+        if (c.group) {
+          if (!groupMembers.has(c.group)) groupMembers.set(c.group, []);
+          groupMembers.get(c.group).push(c);
+        }
+      const handledGroups = new Set();
+      const units = [];
+      for (const c of changes) {
+        if (!c.group) units.push({ grouped: false, changes: [c] });
+        else if (!handledGroups.has(c.group)) {
+          handledGroups.add(c.group);
+          units.push({ grouped: true, changes: groupMembers.get(c.group) });
+        }
+      }
+      const stage = (unit) =>
+        unit.changes.every((c) => c.kind === "calendar")
+          ? 0
+          : unit.changes.some((c) => c.kind === "calendar")
+            ? 1
+            : 2;
+      units.sort((a, b) => stage(a) - stage(b));
+      for (const unit of units) {
+        const active = unit.changes.filter((c) => pending.has(c));
+        if (!active.length) continue;
+        if (!unit.grouped) {
+          applyChange(active[0], conflicts);
+          continue;
+        }
+        db.exec("SAVEPOINT sync_group");
+        const groupConflicts = [];
+        let groupFailed = false;
+        for (const c of active)
+          if (applyChange(c, groupConflicts)) groupFailed = true;
+        if (groupFailed) {
+          db.exec("ROLLBACK TO sync_group; RELEASE sync_group");
+          for (const c of active) {
+            archive(
+              userId,
+              c.kind,
+              c.id,
+              JSON.stringify(c.data),
+              Number(c.deleted),
+              "conflict",
+            );
+            conflicts.push(c.id);
+            db.prepare(
+              "INSERT INTO operations(userId,operationId,fingerprint,created) VALUES(?,?,?,?)",
+            ).run(
+              userId,
+              c.operationId,
+              fingerprints.get(c),
+              Date.now(),
+            );
+          }
+        } else {
+          db.exec("RELEASE sync_group");
+          conflicts.push(...groupConflicts);
+        }
+      }
+
+      const pageLimit = 500;
+      const responseLimit = 1024 * 1024;
+      const conflictsJson = JSON.stringify(conflicts);
+      const envelopeBytes = (cursor, more) =>
+        Buffer.byteLength(
+          `{"cursor":${cursor},"records":[],"conflicts":${conflictsJson},"more":${more}}`,
+        ) - 2;
+      const page = [];
+      let pageBytes = 0;
+      const pageRows = db
+        .prepare(
+          "SELECT * FROM records WHERE userId=? AND version>? ORDER BY version LIMIT 500",
+        )
+        .all(userId, b.cursor);
+      const hasAfter = (version) => !!db
+        .prepare("SELECT 1 FROM records WHERE userId=? AND version>? LIMIT 1")
+        .get(userId, version);
+      for (const row of pageRows) {
+        const rowBytes = Buffer.byteLength(JSON.stringify(encode(row)));
+        const more = hasAfter(row.version);
+        if (
+          envelopeBytes(row.version, more) + pageBytes + rowBytes + page.length >
+          responseLimit
+        )
+          break;
+        page.push(row);
+        pageBytes += rowBytes;
+      }
+      if (!page.length && pageRows.length) {
+        page.push(pageRows[0]);
+        pageBytes = Buffer.byteLength(JSON.stringify(encode(pageRows[0])));
+      }
+      const lastPageVersion = page.at(-1)?.version ?? null;
+      const more = lastPageVersion == null
+        ? hasAfter(b.cursor)
+        : hasAfter(lastPageVersion);
+      const cursor = lastPageVersion ?? db
+        .prepare("SELECT value FROM counter WHERE id=1")
+        .get().value;
+      const map = new Map(page.map((r) => [r.kind + ":" + r.id, r]));
+      let mapBytes = pageBytes;
+      for (const c of changes) {
+        const row = db
+          .prepare("SELECT * FROM records WHERE userId=? AND kind=? AND id=?")
+          .get(userId, c.kind, c.id);
+        if (!row) continue;
+        const key = row.kind + ":" + row.id;
+        if (map.has(key)) continue;
+        if (row.version > b.cursor &&
+          (lastPageVersion == null || row.version > lastPageVersion)) continue;
+        if (map.size >= pageLimit) continue;
+        const rowBytes = Buffer.byteLength(JSON.stringify(encode(row)));
+        if (
+          envelopeBytes(cursor, more) + mapBytes + rowBytes + map.size >
+          responseLimit
+        )
+          continue;
+        map.set(key, row);
+        mapBytes += rowBytes;
+      }
+      if (pending.size) {
+        const JOURNAL_ROWS_PER_ACCOUNT = 10000;
+        const journalCount = db
+          .prepare("SELECT COUNT(*) AS n FROM operations WHERE userId=?")
+          .get(userId).n;
+        if (journalCount > JOURNAL_ROWS_PER_ACCOUNT)
+          db
+            .prepare(
+              `DELETE FROM operations WHERE userId=? AND rowid IN (
+                 SELECT rowid FROM (
+                   SELECT rowid FROM operations WHERE userId=?
+                   ORDER BY created, rowid LIMIT ?
+                 )
+               )`,
+            )
+            .run(
+              userId,
+              userId,
+              journalCount - JOURNAL_ROWS_PER_ACCOUNT,
+            );
+        const HISTORY_ROWS_PER_ACCOUNT = 10000;
+        const historyCount = db
+          .prepare("SELECT COUNT(*) AS n FROM history WHERE userId=?")
+          .get(userId).n;
+        if (historyCount > HISTORY_ROWS_PER_ACCOUNT)
+          db
+            .prepare(
+              `DELETE FROM history WHERE userId=? AND id IN (
+                 SELECT id FROM (
+                   SELECT id FROM history WHERE userId=?
+                   ORDER BY created, id LIMIT ?
+                 )
+               )`,
+            )
+            .run(
+              userId,
+              userId,
+              historyCount - HISTORY_ROWS_PER_ACCOUNT,
+            );
+      }
+      if (apiWrite?.creating && apiWrite.kind === "event")
+        db.prepare("INSERT INTO event_origins VALUES(?,?)").run(userId, apiWrite.id);
+      const apiRecord = apiWrite && db.prepare(
+        "SELECT * FROM records WHERE userId=? AND kind=? AND id=?",
+      ).get(userId, apiWrite.kind, apiWrite.id);
+      db.exec("COMMIT");
+      if (apiWrite) return { status: apiWrite.creating ? 201 : 200, body: encode(apiRecord) };
+      return {
+        status: 200,
+        body: {
+          cursor,
+          records: [...map.values()].sort((a, b) => a.version - b.version).map(encode),
+          conflicts,
+          more,
+        },
+      };
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  };
+  const apiMutate = (userId, kind, method, id, input) => {
+    if (!input || typeof input !== "object" || Array.isArray(input))
+      fail(400, "Invalid request");
+    const creating = method === "POST";
+    let current = null;
+    if (creating) {
+      id = input.id ?? randomUUID();
+      if (typeof id !== "string" || !id || id.length > 200 || [".", ".."].includes(id))
+        fail(400, "Invalid record ID");
+      if (db.prepare("SELECT 1 FROM records WHERE userId=? AND kind=? AND id=?").get(userId, kind, id))
+        fail(409, "Record ID already exists.");
+    } else {
+      const latest = db.prepare("SELECT * FROM records WHERE userId=? AND kind=? AND id=?").get(userId, kind, id);
+      if (!latest || latest.deleted) fail(404, "Not found");
+      if (!Number.isSafeInteger(input.version) || input.version < 1)
+        fail(400, "Supply the current record version.");
+      if (input.version !== latest.version) fail(409, "Record changed. Fetch it again before saving.");
+      current = latest;
+    }
+    const defaults = kind === "calendar"
+      ? { color: -13388167, visible: true, keywords: "", defaultImportance: null }
+      : { title: "", description: "", location: "", allDay: false, color: null,
+          recurrence: "NONE", recurrenceUntil: null, exceptions: [], reminders: [],
+          kind: "EVENT", completions: [], importance: null };
+    const data = { ...(creating ? defaults : JSON.parse(current.data)), ...input };
+    const deleted = method === "DELETE";
+    const change = { kind, id, baseVersion: creating ? 0 : input.version,
+      deleted, data: deleted ? null : data, operationId: randomUUID() };
+    change.data = validate(change);
+    if (kind === "event" && !deleted && !db.prepare(
+      "SELECT 1 FROM records WHERE userId=? AND kind='calendar' AND id=? AND deleted=0",
+    ).get(userId, change.data.calendarId)) fail(400, "Calendar does not exist.");
+    return applySync(userId, { cursor: 0, changes: [change] }, { kind, id, creating });
+  };
+  const mcp = createMcpHandler({
+    db,
+    oidc,
+    passwordLogin,
+    publicUrl,
+    takeLimit,
+    clientIpKey: (req) => ipBucketKey(clientIp(req, trustedProxyNets)),
+    verifyPassword,
+    api: { list: apiList, get: apiGet, mutate: apiMutate },
+  });
   const server = createServer(async (req, res) => {
     const send = (status, data) => {
       res.writeHead(status, {
@@ -589,6 +1122,7 @@ export function createApp({
       }
       if (req.method === "GET" && path === "/health")
         return send(200, { ok: true, version: "0.1.0" });
+      if (await mcp.handle(req, res, path)) return;
       if (req.method === "GET" && path.startsWith("/api/v1/public/")) {
         const token = path.slice("/api/v1/public/".length);
         const owner = /^[a-f0-9]{64}$/.test(token) && db.prepare(
@@ -743,16 +1277,22 @@ export function createApp({
           // when it swaps the one-time code, so an intercepted code is useless.
           const client = query.get("client");
           const challenge = query.get("challenge") ?? "";
-          if (!["web", "android"].includes(client) || !/^[A-Za-z0-9_-]{43}$/.test(challenge))
+          let oauthReq = null;
+          if (client === "oauth") {
+            oauthReq = query.get("req") ?? "";
+            if (!mcp.verifyOAuthBrowser(oauthReq, req))
+              fail(400, "This sign-in request expired. Try again.");
+          } else if (!["web", "android"].includes(client) || !/^[A-Za-z0-9_-]{43}$/.test(challenge)) {
             fail(400, "Invalid sign-in request");
+          }
           let linkUserId = null;
-          if (query.has("link")) {
+          if (client !== "oauth" && query.has("link")) {
             linkUserId = linkIntents.take(hash(query.get("link")))?.userId;
             if (!linkUserId) fail(400, "This link request expired. Try again.");
           }
           const state = randomToken();
           const browser = randomToken();
-          const flow = { nonce: randomToken(), verifier: randomToken(), client, challenge, linkUserId, browser: hash(browser) };
+          const flow = { nonce: randomToken(), verifier: randomToken(), client, challenge, linkUserId, oauthReq, browser: hash(browser) };
           let location;
           try {
             location = await oidcClient.authorizeUrl({ state, ...flow });
@@ -760,6 +1300,10 @@ export function createApp({
             // The web app redirects here on its own, so send people back to
             // a page that can explain, not a JSON error.
             console.error("OIDC discovery failed:", e.message);
+            if (client === "oauth") {
+              mcp.attachOAuthUser(oauthReq, null, `${oidc.name} is temporarily unavailable. Try again.`);
+              return redirect(`/oauth/authorize?req=${encodeURIComponent(oauthReq)}`);
+            }
             return redirect("/#oidc-error=unavailable");
           }
           oidcFlows.put(state, flow, 10 * 60000);
@@ -773,6 +1317,12 @@ export function createApp({
             .find((c) => c.startsWith(cookieName(state) + "="))?.split("=")[1];
           // The client swaps this code for the result with its verifier.
           const finish = (status, result) => {
+            if (flow.client === "oauth") {
+              if (status === 200 && result.userId) mcp.attachOAuthUser(flow.oauthReq, result.userId);
+              else mcp.attachOAuthUser(flow.oauthReq, null, result.error || "Could not sign you in.");
+              return redirect(`/oauth/authorize?req=${encodeURIComponent(flow.oauthReq)}`,
+                cookie(state, "", 0));
+            }
             const code = randomToken();
             oidcCodes.put(hash(code), { challenge: flow.challenge, status, result }, 2 * 60000);
             redirect(flow.client === "android" ? `/oidc-return.html#${code}` : `/#oidc=${code}`,
@@ -1104,10 +1654,8 @@ export function createApp({
               userId: undefined,
             })),
         });
-      // REST writes use the sync transaction below, including history, quotas,
-      // calendar deletion cascades and the version counter used by all clients.
-      let apiWrite = null;
-      let syncBody;
+      // REST writes use the sync transaction in applySync, including history,
+      // quotas, calendar deletion cascades and the version counter.
       const resource = path.match(/^\/api\/v1\/(calendars|events)(?:\/([^/]+))?$/);
       if (resource) {
         takeLimit(`api:${userId}`, 90);
@@ -1115,566 +1663,26 @@ export function createApp({
         let id;
         try { id = resource[2] && decodeURIComponent(resource[2]); }
         catch { fail(400, "Invalid record ID"); }
-        const current = id && db.prepare(
-          "SELECT * FROM records WHERE userId=? AND kind=? AND id=?",
-        ).get(userId, kind, id);
         if (req.method === "GET") {
-          if (id) {
-            if (!current || current.deleted) fail(404, "Not found");
-            return send(200, encode(current));
-          }
+          if (id) return send(200, apiGet(userId, kind, id));
           const query = new URL(req.url, "http://localhost").searchParams;
           const cursor = Number(query.get("cursor") ?? 0);
           const limit = Number(query.get("limit") ?? 100);
-          if (!Number.isSafeInteger(cursor) || cursor < 0 ||
-              !Number.isSafeInteger(limit) || limit < 1 || limit > 500)
-            fail(400, "Invalid pagination");
           const calendarId = kind === "event" ? query.get("calendarId") : null;
-          const rows = db.prepare(
-            `SELECT * FROM records WHERE userId=? AND kind=? AND deleted=0 AND version>?
-             ${calendarId !== null ? "AND json_extract(data,'$.calendarId')=?" : ""}
-             ORDER BY version LIMIT ?`,
-          ).all(userId, kind, cursor, ...(calendarId !== null ? [calendarId] : []), limit + 1);
-          const page = [];
-          let bytes = 100; // Envelope and comma overhead, within the sync response budget.
-          for (const row of rows.slice(0, limit)) {
-            const record = encode(row);
-            const size = Buffer.byteLength(JSON.stringify(record)) + 1;
-            if (page.length && bytes + size > 1024 * 1024) break;
-            page.push(record);
-            bytes += size;
-          }
-          const more = rows.length > page.length;
-          return send(200, { records: page, more,
-            nextCursor: page.at(-1)?.version ?? cursor });
+          return send(200, apiList(userId, kind, { cursor, limit, calendarId }));
         }
         if (!((req.method === "POST" && !id) ||
               (["PATCH", "DELETE"].includes(req.method) && id)))
           fail(405, "Use GET, POST, PATCH or DELETE for this resource.");
         const input = await body();
-        if (!input || typeof input !== "object" || Array.isArray(input))
-          fail(400, "Invalid request");
-        const creating = req.method === "POST";
-        if (creating) {
-          id = input.id ?? randomUUID();
-          if (typeof id !== "string" || !id || id.length > 200 || [".", ".."].includes(id))
-            fail(400, "Invalid record ID");
-          if (db.prepare("SELECT 1 FROM records WHERE userId=? AND kind=? AND id=?").get(userId, kind, id))
-            fail(409, "Record ID already exists.");
-        } else {
-          // Re-read after awaiting the body so a concurrent save cannot be overwritten.
-          const latest = db.prepare("SELECT * FROM records WHERE userId=? AND kind=? AND id=?").get(userId, kind, id);
-          if (!latest || latest.deleted) fail(404, "Not found");
-          if (!Number.isSafeInteger(input.version) || input.version < 1)
-            fail(400, "Supply the current record version.");
-          if (input.version !== latest.version) fail(409, "Record changed. Fetch it again before saving.");
-          apiWrite = { current: latest };
-        }
-        const defaults = kind === "calendar"
-          ? { color: -13388167, visible: true, keywords: "", defaultImportance: null }
-          : { title: "", description: "", location: "", allDay: false, color: null,
-              recurrence: "NONE", recurrenceUntil: null, exceptions: [], reminders: [],
-              kind: "EVENT", completions: [], importance: null };
-        const data = { ...(creating ? defaults : JSON.parse(apiWrite.current.data)), ...input };
-        const deleted = req.method === "DELETE";
-        const change = { kind, id, baseVersion: creating ? 0 : input.version,
-          deleted, data: deleted ? null : data, operationId: randomUUID() };
-        change.data = validate(change);
-        if (kind === "event" && !deleted && !db.prepare(
-          "SELECT 1 FROM records WHERE userId=? AND kind='calendar' AND id=? AND deleted=0",
-        ).get(userId, change.data.calendarId)) fail(400, "Calendar does not exist.");
-        apiWrite = { kind, id, creating };
-        syncBody = { cursor: 0, changes: [change] };
+        const result = apiMutate(userId, kind, req.method, id, input);
+        return send(result.status, result.body);
       }
-      if (!apiWrite && (req.method !== "POST" || path !== "/api/v1/sync"))
+      if (req.method !== "POST" || path !== "/api/v1/sync")
         fail(404, "Not found");
-      // Generous bound: foreground clients poll every 10 s (6/min); bursts
-      // during large edits stay well under 90. This keeps a single signed-in
-      // client from saturating the single-threaded event loop.
-      takeLimit(`sync:${userId}`, 90);
-      const b = syncBody ?? await body();
-      if (!b || typeof b !== "object" || Array.isArray(b))
-        fail(400, "Invalid request");
-      if (
-        !Number.isSafeInteger(b.cursor) ||
-        b.cursor < 0 ||
-        !Array.isArray(b.changes) ||
-        b.changes.length > 1000
-      )
-        fail(400, "Invalid sync request");
-      const changes = b.changes
-        .map((c) => {
-          const operationId =
-            typeof c?.operationId === "string" ? c.operationId : undefined;
-          try {
-            if (
-              typeof c?.operationId !== "string" ||
-              !c.operationId ||
-              c.operationId.length > 250
-            )
-              fail(400, "Invalid operation");
-            if (
-              c.group !== undefined &&
-              (typeof c.group !== "string" ||
-                c.group.length < 1 ||
-                c.group.length > 250)
-            )
-              fail(400, "Invalid group");
-            return { ...c, data: validate(c) };
-          } catch (error) {
-            if (operationId !== undefined)
-              error.operationId = operationId.slice(0, 250);
-            throw error;
-          }
-        })
-        .sort(
-          (a, b) => Number(a.kind === "event") - Number(b.kind === "event"),
-        );
-      // Storage quota covers live records and the operation journal; edit
-      // history is capped separately per account (rows, below) so that
-      // tombstoning a record really does free space. Only batches that
-      // would charge something are measured: empty polls run no queries.
-      // A deletion frees space only when it removes a live record at the
-      // exact base version it claims, when nothing else in the batch
-      // writes that record, and when nothing in its group can be rolled
-      // back - that is how a full account gets space back. Stale,
-      // duplicate, unknown-id or already-deleted deletions, deletions of
-      // records their own batch rewrites, and deletions in a group with
-      // any other outcome, grow the database without removing rows
-      // (tombstones, conflict rows, journal entries), so those are
-      // charged like writes.
-      let chargeable = 0;
-      if (quotaBytes > 0) {
-        const rows = new Map();
-        const replays = new Map();
-        // Any key a non-deletion change in this batch writes will have its
-        // version bumped by the time a deletion of it can run, so such a
-        // deletion cannot be trusted to free the row. The set is built
-        // order-independently because staging can run a later write before
-        // an earlier group. Replayed writes count too, which can only
-        // over-charge a rare same-key rewrite-and-delete retry.
-        const batchWrites = new Set();
-        for (const c of changes) if (!c.deleted) batchWrites.add(c.kind + ":" + c.id);
-        // Pass 1: replayed operations are no-ops (skipped entirely, free);
-        // writes charge; a deletion only escapes charging for the first
-        // occurrence of a live row at its claimed base version.
-        const verdicts = [];
-        for (const c of changes) {
-          if (!replays.has(c.operationId)) {
-            replays.set(
-              c.operationId,
-              db
-                .prepare(
-                  "SELECT fingerprint FROM operations WHERE userId=? AND operationId=?",
-                )
-                .get(userId, c.operationId) ?? null,
-            );
-          }
-          const prior = replays.get(c.operationId);
-          // A journaled operation replays as a no-op, so a lost-response
-          // retry must still succeed (free) when the account is full.
-          if (prior && prior.fingerprint === changeFingerprint(c)) {
-            verdicts.push("skip");
-            continue;
-          }
-          if (!c.deleted) {
-            chargeable += Buffer.byteLength(JSON.stringify(c.data)) + 600;
-            verdicts.push("charge");
-            continue;
-          }
-          const key = c.kind + ":" + c.id;
-          if (batchWrites.has(key)) {
-            chargeable += 600;
-            verdicts.push("charge");
-            continue;
-          }
-          if (!rows.has(key)) {
-            rows.set(
-              key,
-              db
-                .prepare(
-                  "SELECT version, deleted FROM records WHERE userId=? AND kind=? AND id=?",
-                )
-                .get(userId, c.kind, c.id) ?? null,
-            );
-          }
-          const current = rows.get(key);
-          if (
-            current &&
-            !current.deleted &&
-            c.baseVersion === current.version
-          ) {
-            // Only the first real deletion of a given row is free; later
-            // copies in the batch would be no-ops that still journal.
-            rows.set(key, { deleted: 1 });
-            verdicts.push("free");
-          } else {
-            chargeable += 600;
-            verdicts.push("charge");
-          }
-        }
-        // Pass 2: a group whose every member is a free deletion normally
-        // removes its rows cleanly, but it can still roll back - for
-        // example when a concurrent request rewrites one of the rows
-        // between this pre-check and the transaction below (the pre-check
-        // runs outside BEGIN IMMEDIATE). A rolled-back group still
-        // journals and archives each member, so such a group's deletions
-        // are charged; the per-account row caps on the journal and
-        // history, later in this transaction, are the hard bound on that
-        // residual growth.
-        const groupsClean = new Map();
-        for (let i = 0; i < changes.length; i++) {
-          if (!changes[i].group) continue;
-          let state = groupsClean.get(changes[i].group);
-          if (!state) groupsClean.set(changes[i].group, (state = { clean: true }));
-          if (verdicts[i] === "charge") state.clean = false;
-        }
-        for (let i = 0; i < changes.length; i++) {
-          if (verdicts[i] !== "free") continue;
-          const group = changes[i].group;
-          if (group && !groupsClean.get(group)?.clean)
-            chargeable += 600;
-        }
-      }
-      const usage = chargeable
-        ? db
-            .prepare(
-              `SELECT
-                 (SELECT COALESCE(SUM(octet_length(data)),0) FROM records WHERE userId=?)
-               + (SELECT COUNT(*) FROM operations WHERE userId=?) * 400 AS bytes`,
-            )
-            .get(userId, userId).bytes
-        : 0;
-      // x2 margins the archived previous versions written alongside each
-      // accepted change.
-      if (chargeable && usage + chargeable * 2 > quotaBytes)
-        fail(
-          413,
-          "Storage quota is full. Delete records and sync, then retry later.",
-        );
-      const conflicts = [];
-      db.exec("BEGIN IMMEDIATE");
-      try {
-        const fingerprints = new Map();
-        const pending = new Set();
-        const requestOperations = new Map();
-        for (const c of changes) {
-          const fingerprint = changeFingerprint(c);
-          fingerprints.set(c, fingerprint);
-          const prior = db
-            .prepare(
-              "SELECT fingerprint FROM operations WHERE userId=? AND operationId=?",
-            )
-            .get(userId, c.operationId);
-          const inRequest = requestOperations.get(c.operationId);
-          if (prior && prior.fingerprint !== fingerprint)
-            fail(409, "Operation ID was reused");
-          if (inRequest && inRequest !== fingerprint)
-            fail(409, "Operation ID was reused");
-          if (!prior && !inRequest) pending.add(c);
-          requestOperations.set(c.operationId, fingerprint);
-        }
-        const applyChange = (c, operationConflicts) => {
-          const fingerprint = fingerprints.get(c);
-          const current = db
-            .prepare("SELECT * FROM records WHERE userId=? AND kind=? AND id=?")
-            .get(userId, c.kind, c.id);
-          let conflict = false;
-          if (current && c.baseVersion !== current.version) {
-            if (
-              current.deleted === Number(c.deleted) &&
-              current.data === (c.deleted ? null : JSON.stringify(c.data))
-            ) {
-              // Identical seeded records and retried semantic edits need no new version.
-            } else {
-              archive(
-                userId,
-                c.kind,
-                c.id,
-                JSON.stringify(c.data),
-                Number(c.deleted),
-                "conflict",
-              );
-              operationConflicts.push(c.id);
-              conflict = true;
-            }
-          } else {
-            if (c.kind === "event" && !c.deleted) {
-              const parent = db
-                .prepare(
-                  "SELECT deleted FROM records WHERE userId=? AND kind='calendar' AND id=?",
-                )
-                .get(userId, c.data.calendarId);
-              if (!parent || parent.deleted) {
-                archive(
-                  userId,
-                  c.kind,
-                  c.id,
-                  JSON.stringify(c.data),
-                  0,
-                  "deleted-calendar",
-                );
-                operationConflicts.push(c.id);
-                conflict = true;
-                db.prepare(
-                  "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?,?)",
-                ).run(userId, c.kind, c.id, nextVersion(), 1, null);
-              } else {
-                if (current)
-                  archive(
-                    userId,
-                    c.kind,
-                    c.id,
-                    current.data,
-                    current.deleted,
-                    "previous",
-                  );
-                db.prepare(
-                  "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?,?)",
-                ).run(
-                  userId,
-                  c.kind,
-                  c.id,
-                  nextVersion(),
-                  0,
-                  JSON.stringify(c.data),
-                );
-              }
-            } else {
-              if (current)
-                archive(
-                  userId,
-                  c.kind,
-                  c.id,
-                  current.data,
-                  current.deleted,
-                  "previous",
-                );
-              db.prepare(
-                "INSERT OR REPLACE INTO records VALUES(?,?,?,?,?,?)",
-              ).run(
-                userId,
-                c.kind,
-                c.id,
-                nextVersion(),
-                Number(c.deleted),
-                c.deleted ? null : JSON.stringify(c.data),
-              );
-              if (c.kind === "calendar" && c.deleted) {
-                for (const e of db
-                  .prepare(
-                    "SELECT * FROM records WHERE userId=? AND kind='event' AND deleted=0 AND json_extract(data,'$.calendarId')=?",
-                  )
-                  .all(userId, c.id)) {
-                  archive(userId, "event", e.id, e.data, 0, "calendar-deleted");
-                  db.prepare(
-                    "UPDATE records SET deleted=1,data=NULL,version=? WHERE userId=? AND kind='event' AND id=?",
-                  ).run(nextVersion(), userId, e.id);
-                }
-              }
-            }
-          }
-          db.prepare(
-            "INSERT INTO operations(userId,operationId,fingerprint,created) VALUES(?,?,?,?)",
-          ).run(userId, c.operationId, fingerprint, Date.now());
-          return conflict;
-        };
-        const groupMembers = new Map();
-        for (const c of changes)
-          if (c.group) {
-            if (!groupMembers.has(c.group)) groupMembers.set(c.group, []);
-            groupMembers.get(c.group).push(c);
-          }
-        const handledGroups = new Set();
-        const units = [];
-        for (const c of changes) {
-          if (!c.group) units.push({ grouped: false, changes: [c] });
-          else if (!handledGroups.has(c.group)) {
-            handledGroups.add(c.group);
-            units.push({ grouped: true, changes: groupMembers.get(c.group) });
-          }
-        }
-        const stage = (unit) =>
-          unit.changes.every((c) => c.kind === "calendar")
-            ? 0
-            : unit.changes.some((c) => c.kind === "calendar")
-              ? 1
-              : 2;
-        units.sort((a, b) => stage(a) - stage(b));
-        for (const unit of units) {
-          const active = unit.changes.filter((c) => pending.has(c));
-          if (!active.length) continue;
-          if (!unit.grouped) {
-            applyChange(active[0], conflicts);
-            continue;
-          }
-          db.exec("SAVEPOINT sync_group");
-          const groupConflicts = [];
-          let groupFailed = false;
-          for (const c of active)
-            if (applyChange(c, groupConflicts)) groupFailed = true;
-          if (groupFailed) {
-            db.exec("ROLLBACK TO sync_group; RELEASE sync_group");
-            for (const c of active) {
-              archive(
-                userId,
-                c.kind,
-                c.id,
-                JSON.stringify(c.data),
-                Number(c.deleted),
-                "conflict",
-              );
-              conflicts.push(c.id);
-              db.prepare(
-                "INSERT INTO operations(userId,operationId,fingerprint,created) VALUES(?,?,?,?)",
-              ).run(
-                userId,
-                c.operationId,
-                fingerprints.get(c),
-                Date.now(),
-              );
-            }
-          } else {
-            db.exec("RELEASE sync_group");
-            conflicts.push(...groupConflicts);
-          }
-        }
-
-        const pageLimit = 500;
-        const responseLimit = 1024 * 1024;
-        const conflictsJson = JSON.stringify(conflicts);
-        const envelopeBytes = (cursor, more) =>
-          Buffer.byteLength(
-            `{"cursor":${cursor},"records":[],"conflicts":${conflictsJson},"more":${more}}`,
-          ) - 2;
-        // Encode each row exactly once and keep a running byte total.
-        // Re-serializing the whole accumulated page for every candidate row
-        // used to make big pages quadratic in event-loop time.
-        const page = [];
-        let pageBytes = 0;
-        const pageRows = db
-          .prepare(
-            "SELECT * FROM records WHERE userId=? AND version>? ORDER BY version LIMIT 500",
-          )
-          .all(userId, b.cursor);
-        const hasAfter = (version) => !!db
-          .prepare("SELECT 1 FROM records WHERE userId=? AND version>? LIMIT 1")
-          .get(userId, version);
-        for (const row of pageRows) {
-          const rowBytes = Buffer.byteLength(JSON.stringify(encode(row)));
-          const more = hasAfter(row.version);
-          // recordBytes' trailing Math.max(0, rows.length - 1) counts the
-          // array commas, which after appending is exactly page.length.
-          if (
-            envelopeBytes(row.version, more) + pageBytes + rowBytes + page.length >
-            responseLimit
-          )
-            break;
-          page.push(row);
-          pageBytes += rowBytes;
-        }
-        // A record larger than the whole budget previously left the page
-        // empty and let the cursor jump past it permanently; deliver the
-        // first row regardless so clients stay consistent.
-        if (!page.length && pageRows.length) {
-          page.push(pageRows[0]);
-          pageBytes = Buffer.byteLength(JSON.stringify(encode(pageRows[0])));
-        }
-        const lastPageVersion = page.at(-1)?.version ?? null;
-        const more = lastPageVersion == null
-          ? hasAfter(b.cursor)
-          : hasAfter(lastPageVersion);
-        const cursor = lastPageVersion ?? db
-          .prepare("SELECT value FROM counter WHERE id=1")
-          .get().value;
-        const map = new Map(page.map((r) => [r.kind + ":" + r.id, r]));
-        let mapBytes = pageBytes;
-        for (const c of changes) {
-          const row = db
-            .prepare("SELECT * FROM records WHERE userId=? AND kind=? AND id=?")
-            .get(userId, c.kind, c.id);
-          if (!row) continue;
-          const key = row.kind + ":" + row.id;
-          if (map.has(key)) continue;
-          if (row.version > b.cursor &&
-            (lastPageVersion == null || row.version > lastPageVersion)) continue;
-          if (map.size >= pageLimit) continue;
-          const rowBytes = Buffer.byteLength(JSON.stringify(encode(row)));
-          // After appending this row the array has map.size + 1 entries, so
-          // its comma separators number exactly map.size.
-          if (
-            envelopeBytes(cursor, more) + mapBytes + rowBytes + map.size >
-            responseLimit
-          )
-            continue;
-          map.set(key, row);
-          mapBytes += rowBytes;
-        }
-        // Edit history and the operation journal are also capped per
-        // account in rows, so a conflict-heavy or crafted account cannot
-        // keep growing them between the 90-day prunes: the journal writes
-        // one row per applied change even when a change turns out to be a
-        // self-identical no-op or a conflict. The browser surfaces the
-        // latest 200 history entries for restore. Only batches that wrote
-        // anything (pending non-replayed changes) pay for the counts;
-        // empty polls and full-replay batches skip them.
-        if (pending.size) {
-          const JOURNAL_ROWS_PER_ACCOUNT = 10000;
-          const journalCount = db
-            .prepare("SELECT COUNT(*) AS n FROM operations WHERE userId=?")
-            .get(userId).n;
-          if (journalCount > JOURNAL_ROWS_PER_ACCOUNT)
-            db
-              .prepare(
-                `DELETE FROM operations WHERE userId=? AND rowid IN (
-                   SELECT rowid FROM (
-                     SELECT rowid FROM operations WHERE userId=?
-                     ORDER BY created, rowid LIMIT ?
-                   )
-                 )`,
-              )
-              .run(
-                userId,
-                userId,
-                journalCount - JOURNAL_ROWS_PER_ACCOUNT,
-              );
-          const HISTORY_ROWS_PER_ACCOUNT = 10000;
-          const historyCount = db
-            .prepare("SELECT COUNT(*) AS n FROM history WHERE userId=?")
-            .get(userId).n;
-          if (historyCount > HISTORY_ROWS_PER_ACCOUNT)
-            db
-              .prepare(
-                `DELETE FROM history WHERE userId=? AND id IN (
-                   SELECT id FROM (
-                     SELECT id FROM history WHERE userId=?
-                     ORDER BY created, id LIMIT ?
-                   )
-                 )`,
-              )
-              .run(
-                userId,
-                userId,
-                historyCount - HISTORY_ROWS_PER_ACCOUNT,
-              );
-        }
-        if (apiWrite?.creating && apiWrite.kind === "event")
-          db.prepare("INSERT INTO event_origins VALUES(?,?)").run(userId, apiWrite.id);
-        const apiRecord = apiWrite && db.prepare(
-          "SELECT * FROM records WHERE userId=? AND kind=? AND id=?",
-        ).get(userId, apiWrite.kind, apiWrite.id);
-        db.exec("COMMIT");
-        if (apiWrite) return send(apiWrite.creating ? 201 : 200, encode(apiRecord));
-        return send(200, {
-          cursor,
-          records: [...map.values()].sort((a, b) => a.version - b.version).map(encode),
-          conflicts,
-          more,
-        });
-      } catch (error) {
-        db.exec("ROLLBACK");
-        throw error;
-      }
+      const b = await body();
+      const result = applySync(userId, b);
+      return send(result.status, result.body);
     } catch (error) {
       if (!res.headersSent)
         send(error.status || 500, {
