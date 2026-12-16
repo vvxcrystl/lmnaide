@@ -127,3 +127,19 @@ Edits from the API or device sync preserve the tag. API updates to events origin
 Errors return `{"error":"message"}`. Invalid fields or JSON return `400`; account storage limits return `413`. Each account has a limit of 90 calendar API requests per minute, including reads. Writes also count toward the existing sync limit of 90 requests per minute. A `429` response means the client must back off and retry later.
 
 Titles accept up to 1,000 characters, descriptions 20,000, and locations 2,000. Calendar names accept 1–200 non-blank characters, and keywords accept up to 2,000. Contact names and device contact lookup URIs remain local to the device.
+
+## Remote MCP server
+
+The server exposes a Streamable HTTP MCP endpoint at `/mcp` with OAuth 2.1 authorization (PKCE S256 and dynamic client registration) for remote clients such as Gemini, Claude, or ChatGPT custom connectors.
+
+| Method | Path | Purpose |
+| --- | --- | --- |
+| `GET` | `/.well-known/oauth-protected-resource/mcp` | Protected resource metadata (RFC 9728) |
+| `GET` | `/.well-known/oauth-authorization-server` | Authorization server metadata (RFC 8414) |
+| `POST` | `/oauth/register` | Dynamic client registration (RFC 7591) |
+| `GET`, `POST` | `/oauth/authorize` | Sign-in and consent screen (OIDC or password) |
+| `POST` | `/oauth/token` | Authorization code and refresh token exchange |
+| `POST` | `/oauth/revoke` | Token revocation (RFC 7009) |
+| `POST`, `DELETE` | `/mcp` | Streamable HTTP MCP JSON-RPC endpoint |
+
+`/mcp` accepts either an OAuth access token or an API token (`Authorization: Bearer <token>`). OAuth tokens are scoped to calendar data and cannot change account settings or manage API tokens. The tools match the REST API: `list_calendars`, `list_events`, `get_event`, `create_event`, `update_event`, `delete_event`, `create_calendar`, and `update_calendar`.
