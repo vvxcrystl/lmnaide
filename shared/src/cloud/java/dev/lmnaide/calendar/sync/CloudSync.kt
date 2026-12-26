@@ -3,9 +3,8 @@ package dev.lmnaide.calendar.sync
 import android.content.Context
 import androidx.room.withTransaction
 import androidx.work.*
-import dev.lmnaide.calendar.BuildConfig
-import dev.lmnaide.calendar.container
 import dev.lmnaide.calendar.data.*
+import dev.lmnaide.calendar.shared.BuildConfig
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
@@ -513,7 +512,7 @@ class CloudSync(
         }
     }
 
-    internal data class Pending(
+    data class Pending(
         val kind: String,
         val id: String,
         val localId: Long,
@@ -522,7 +521,7 @@ class CloudSync(
         val change: JSONObject,
     )
 
-    internal suspend fun pending(): List<Pending> = db.withTransaction {
+    suspend fun pending(): List<Pending> = db.withTransaction {
         val calendars = db.calendarDao().getAll().associateBy { it.id }
         val events = db.eventDao().getAll().associateBy { it.id }
         val calendarIds = mutableMapOf<Long, String>()
@@ -759,7 +758,7 @@ class CloudSync(
         return "Could not sync ‘$name’$related: ${failure.error}. The local copy was kept."
     }
 
-    internal suspend fun apply(records: JSONArray, sent: List<Pending>): Int = db.withTransaction {
+    suspend fun apply(records: JSONArray, sent: List<Pending>): Int = db.withTransaction {
         var recovered = 0
         sql.execSQL("UPDATE sync_control SET applying=1 WHERE id=1")
         try {
@@ -937,5 +936,5 @@ class CloudSync(
 class CloudSyncWorker(context: Context, params: WorkerParameters) :
     CoroutineWorker(context, params) {
     override suspend fun doWork(): Result =
-        if (applicationContext.container.cloud.sync()) Result.success() else Result.retry()
+        if ((applicationContext as? CloudSyncHost)?.cloud?.sync() == true) Result.success() else Result.retry()
 }

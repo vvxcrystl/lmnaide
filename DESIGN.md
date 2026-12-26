@@ -167,7 +167,7 @@ The signature element. Each month header in Schedule view is a 112dp, 24dp-radiu
 | Summer | Jun–Aug | Warm sky, haloed sun, sea with waves, sand |
 | Autumn | Sep–Nov | Peach sky, rust hills, a red tree, falling leaves |
 
-The month name sits top-left in headlineSmall Medium ink. Decoration never overlaps it: leaves and similar elements stay to its right. The art is flat shapes only, with no gradients, and is identical in light and dark themes. Don't put banners anywhere else.
+The month name sits top-left in headlineSmall Medium ink. Decoration never overlaps it: leaves and similar elements stay to its right. The art is flat shapes only, with no gradients, and is identical in light and dark themes. Don't put banners anywhere except Schedule view, on the phone and the watch.
 
 ### Create button
 
@@ -227,6 +227,17 @@ A RemoteViews agenda that matches the app without Compose:
 - A month title and a "+" shortcut in the header.
 - 42dp date badges, filled primary for today.
 - 12dp-radius cards tinted with the event's color, with contrasting text and an 18dp importance icon. High-importance tasks each appear as a compact single-line slice with the open check circle (and inline due time if timed), while other pending tasks for the day collapse into a single compact "N pending tasks" slice that opens the Tasks view. When today has no open items, today's row still appears at the top with "Nothing planned for today".
+
+### Watch (`wear/`)
+
+Wear OS Material 3 components in lmnaide's style, always dark on pure black.
+
+- The watch uses the theme picked on the phone, with the same dark accents and surface tints (`ui/theme/NamedThemes.kt`). Material You uses the watch's own dynamic colors. Christmas snows here too.
+- Schedule starts each month with a 70dp, 22dp-radius version of the month banner. It drops the year in the current year, and the name shrinks before it reaches the art.
+- Today's header is a 24dp filled primary date circle beside "Today".
+- Cards have a 16dp radius and are at least 48dp tall. High-importance tasks and the "N pending tasks" slice share one layout, so the check circles and the icon line up.
+- A card filled with its importance color shows a flag instead of the importance dot, which would look like a second check circle.
+- A ticked task stays put for 650 ms in both Schedule and Tasks, so its burst and fade show before the row leaves.
 
 ## Motion
 

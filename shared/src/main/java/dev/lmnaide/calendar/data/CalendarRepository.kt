@@ -7,7 +7,6 @@ import dev.lmnaide.calendar.domain.Occurrence
 import dev.lmnaide.calendar.domain.movedEvent
 import dev.lmnaide.calendar.domain.futureEventsNeedingReminderUpdate
 import dev.lmnaide.calendar.sync.CloudDatabase
-import dev.lmnaide.calendar.ui.common.EventColors
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -25,7 +24,7 @@ import java.time.ZoneId
 
 class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
     // Construct Room on the collecting worker, not while Application is launching.
-    internal val db by lazy(database)
+    val db by lazy(database)
     private val calendarDao by lazy { db.calendarDao() }
     private val eventDao by lazy { db.eventDao() }
 
@@ -51,13 +50,13 @@ class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
 
     suspend fun ensureDefaults() {
         if (calendarDao.count() == 0) {
-            calendarDao.insert(CalendarEntity(name = "Personal", color = EventColors.Peacock.argb))
-            calendarDao.insert(CalendarEntity(name = "Work", color = EventColors.Grape.argb, defaultImportance = Importance.HIGH))
+            calendarDao.insert(CalendarEntity(name = "Personal", color = EventColorArgb.PEACOCK))
+            calendarDao.insert(CalendarEntity(name = "Work", color = EventColorArgb.GRAPE, defaultImportance = Importance.HIGH))
         }
     }
 
     /** Adds a calendar of Canadian holidays once; deleting or hiding it afterwards sticks. */
-    suspend fun seedHolidays(settings: SettingsRepository) {
+    suspend fun seedHolidays(settings: HolidaySeedStore) {
         if (settings.holidaysSeeded) {
             renameLegacyHolidaysCalendar()
             recolorHolidays(settings)
@@ -96,10 +95,10 @@ class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
     }
 
     /** The calendar first shipped in red; moves it to the teal color unless it was changed since. */
-    private suspend fun recolorHolidays(settings: SettingsRepository) {
+    private suspend fun recolorHolidays(settings: HolidaySeedStore) {
         if (settings.holidaysRecolored) return
         calendarDao.observeAll().first()
-            .filter { it.name == CanadianHolidays.CALENDAR_NAME && it.color == EventColors.Tomato.argb }
+            .filter { it.name == CanadianHolidays.CALENDAR_NAME && it.color == EventColorArgb.TOMATO }
             .forEach { calendarDao.update(it.copy(color = CanadianHolidays.COLOR)) }
         settings.holidaysRecolored = true
     }
@@ -146,6 +145,16 @@ class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
     }
 
     suspend fun deleteCalendar(calendar: CalendarEntity) = calendarDao.delete(calendar)
+
+    /** Replaces the local mirror atomically with a snapshot from the connected phone. */
+    suspend fun replaceAllFromSnapshot(calendars: List<CalendarEntity>, events: List<EventEntity>) {
+        db.withTransaction {
+            eventDao.deleteAll()
+            calendarDao.deleteAll()
+            if (calendars.isNotEmpty()) calendarDao.insertAll(calendars)
+            if (events.isNotEmpty()) eventDao.insertAll(events)
+        }
+    }
 
     /** Removes a single occurrence from a recurring series. */
     suspend fun deleteOccurrence(event: EventEntity, occurrenceDate: LocalDate) {

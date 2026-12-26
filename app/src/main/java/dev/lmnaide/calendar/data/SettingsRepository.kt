@@ -34,7 +34,7 @@ data class Settings(
         get() = weekStartOverride ?: WeekFields.of(Locale.getDefault()).firstDayOfWeek
 }
 
-class SettingsRepository(context: Context) {
+class SettingsRepository(context: Context) : HolidaySeedStore {
     private val prefs = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val systemUses24Hour = DateFormat.is24HourFormat(context)
 
@@ -42,11 +42,11 @@ class SettingsRepository(context: Context) {
     val settings: StateFlow<Settings> = _settings.asStateFlow()
 
     /** Whether the Canadian holidays calendar has been added; kept out of [Settings] as it isn't a preference. */
-    var holidaysSeeded: Boolean
+    override var holidaysSeeded: Boolean
         get() = prefs.getBoolean(KEY_HOLIDAYS, false)
         set(value) = prefs.edit { putBoolean(KEY_HOLIDAYS, value) }
 
-    var holidaysRecolored: Boolean
+    override var holidaysRecolored: Boolean
         get() = prefs.getBoolean(KEY_HOLIDAYS_TEAL, false)
         set(value) = prefs.edit { putBoolean(KEY_HOLIDAYS_TEAL, value) }
 

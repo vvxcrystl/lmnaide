@@ -1,7 +1,6 @@
 package dev.lmnaide.calendar.sync
 
 import android.content.Context
-import androidx.compose.runtime.Composable
 import androidx.sqlite.db.SupportSQLiteDatabase
 import dev.lmnaide.calendar.data.CalendarRepository
 import kotlinx.coroutines.CoroutineScope
@@ -19,5 +18,3 @@ class CloudSync(context: Context, repository: CalendarRepository, scope: Corouti
 
     fun setForeground(active: Boolean) = Unit
 }
-
-@Composable fun CloudSettings() = Unit

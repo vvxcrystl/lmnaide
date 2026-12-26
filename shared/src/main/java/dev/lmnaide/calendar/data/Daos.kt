@@ -3,6 +3,7 @@ package dev.lmnaide.calendar.data
 import androidx.room.Dao
 import androidx.room.Delete
 import androidx.room.Insert
+import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
@@ -23,6 +24,12 @@ interface CalendarDao {
 
     @Insert
     suspend fun insert(calendar: CalendarEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(calendars: List<CalendarEntity>)
+
+    @Query("DELETE FROM calendars")
+    suspend fun deleteAll()
 
     @Update
     suspend fun update(calendar: CalendarEntity)
@@ -50,6 +57,12 @@ interface EventDao {
 
     @Insert
     suspend fun insert(event: EventEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(events: List<EventEntity>)
+
+    @Query("DELETE FROM events")
+    suspend fun deleteAll()
 
     @Update
     suspend fun update(event: EventEntity)

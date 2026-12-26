@@ -16,3 +16,5 @@ dependencyResolutionManagement {
 
 rootProject.name = "lmnaide"
 include(":app")
+include(":shared")
+include(":wear")
