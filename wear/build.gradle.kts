@@ -12,8 +12,8 @@ android {
         applicationId = "dev.lmnaide.calendar"
         minSdk = 30
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.1.1.1"
+        versionCode = 11
+        versionName = "0.1.2"
         // :shared has cloud/offline flavors; the watch always links the offline edge.
         missingDimensionStrategy("edition", "offline")
     }
