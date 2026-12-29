@@ -56,6 +56,7 @@ import dev.lmnaide.calendar.domain.SmartEventParser
 import dev.lmnaide.calendar.domain.SmartEventResult
 import dev.lmnaide.calendar.ui.common.Fmt
 import dev.lmnaide.calendar.wear.WearAppContainer
+import dev.lmnaide.calendar.wear.model.cleanSpeechTranscript
 import kotlinx.coroutines.launch
 import java.time.LocalDateTime
 
@@ -73,10 +74,11 @@ fun QuickAddScreen(
 ) {
     val calendars by container.repository.calendars.collectAsStateWithLifecycle(emptyList())
     val history by container.repository.events.collectAsStateWithLifecycle(emptyList())
-    var rawText by remember(initialText) { mutableStateOf(initialText?.trim().orEmpty()) }
+    val initialCleaned = remember(initialText) { initialText?.let(::cleanSpeechTranscript).orEmpty() }
+    var rawText by remember(initialText) { mutableStateOf(initialCleaned) }
     var taskOverride by remember(initialText) { mutableStateOf<Boolean?>(null) }
     var saving by remember { mutableStateOf(false) }
-    var launched by remember(initialText) { mutableStateOf(!initialText.isNullOrBlank()) }
+    var launched by remember(initialText) { mutableStateOf(initialCleaned.isNotEmpty()) }
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
 
@@ -85,7 +87,7 @@ fun QuickAddScreen(
             val spoken = RemoteInput.getResultsFromIntent(result.data)
                 ?.getCharSequence(KEY_QUICK_ADD)
                 ?.toString()
-                ?.trim()
+                ?.let(::cleanSpeechTranscript)
                 .orEmpty()
             if (spoken.isNotEmpty()) {
                 rawText = spoken
