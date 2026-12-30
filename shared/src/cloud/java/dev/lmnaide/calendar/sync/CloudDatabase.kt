@@ -18,7 +18,7 @@ object CloudDatabase {
         )
         ensureColumn(db, "sync_meta", "opGroup", "TEXT")
         ensureColumn(db, "sync_meta", "syncError", "TEXT")
-        for ((kind, table) in listOf("calendar" to "calendars", "event" to "events")) {
+        for ((kind, table) in listOf("calendar" to "calendars", "taskList" to "task_lists", "event" to "events")) {
             db.execSQL(
                 "INSERT OR IGNORE INTO sync_meta(kind,localId,remoteId) SELECT '$kind',id,lower(hex(randomblob(16))) FROM $table"
             )

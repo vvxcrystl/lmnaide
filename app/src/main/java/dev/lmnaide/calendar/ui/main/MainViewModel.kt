@@ -6,9 +6,11 @@ import dev.lmnaide.calendar.data.CalendarEntity
 import dev.lmnaide.calendar.data.CalendarRepository
 import dev.lmnaide.calendar.data.CalendarView
 import dev.lmnaide.calendar.data.SettingsRepository
+import dev.lmnaide.calendar.data.TaskListEntity
 import dev.lmnaide.calendar.domain.EditScope
 import dev.lmnaide.calendar.domain.EventIndex
 import dev.lmnaide.calendar.domain.Occurrence
+import dev.lmnaide.calendar.domain.TaskListFilter
 import dev.lmnaide.calendar.ui.common.appViewModelFactory
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +35,12 @@ class MainViewModel(
     val calendars: StateFlow<List<CalendarEntity>> = repository.calendars
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val taskLists: StateFlow<List<TaskListEntity>> = repository.taskLists
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    private val _selectedTaskList = MutableStateFlow<TaskListFilter>(TaskListFilter.All)
+    val selectedTaskList: StateFlow<TaskListFilter> = _selectedTaskList.asStateFlow()
+
     val index: StateFlow<EventIndex> =
         combine(repository.events, repository.calendars, settingsRepository.settings.map { it.showTasks }.distinctUntilChanged()) { events, calendars, showTasks ->
             EventIndex(events, calendars, showTasks)
@@ -45,6 +53,37 @@ class MainViewModel(
 
     fun selectDate(date: LocalDate) {
         _selectedDate.value = date
+    }
+
+    fun selectTaskList(filter: TaskListFilter) {
+        _selectedTaskList.value = filter
+    }
+
+    fun createTaskList(name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            val order = (taskLists.value.maxOfOrNull { it.sortOrder } ?: -1) + 1
+            val id = repository.saveTaskList(TaskListEntity(name = trimmed, sortOrder = order))
+            _selectedTaskList.value = TaskListFilter.Custom(id)
+        }
+    }
+
+    fun renameTaskList(list: TaskListEntity, name: String) {
+        val trimmed = name.trim()
+        if (trimmed.isEmpty()) return
+        viewModelScope.launch {
+            repository.saveTaskList(list.copy(name = trimmed))
+        }
+    }
+
+    fun deleteTaskList(list: TaskListEntity) {
+        viewModelScope.launch {
+            repository.deleteTaskList(list)
+            if (_selectedTaskList.value == TaskListFilter.Custom(list.id)) {
+                _selectedTaskList.value = TaskListFilter.Default
+            }
+        }
     }
 
     fun setView(view: CalendarView) = settingsRepository.update { it.copy(view = view) }

@@ -1,9 +1,5 @@
 package dev.lmnaide.calendar.ui.common
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -13,28 +9,37 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.sp
 
-/** Marks an API-created event on its detail screen. Tapping it explains the origin. */
+/** Renders an API-created event title with an inline tappable "(API)" suffix. */
 @Composable
-fun ApiOriginTag() {
-    val tint = MaterialTheme.colorScheme.primary
+fun ApiOriginTitle(title: String) {
     var showExplanation by remember { mutableStateOf(false) }
-    Text(
-        "API",
-        style = MaterialTheme.typography.labelSmall,
-        color = tint,
-        modifier = Modifier
-            .clip(RoundedCornerShape(6.dp))
-            .background(tint.copy(alpha = 0.12f))
-            .clickable(onClickLabel = "Show event origin") { showExplanation = true }
-            .semantics { contentDescription = "Added programmatically via the calendar API" }
-            .padding(horizontal = 6.dp, vertical = 2.dp),
-    )
+    val suffixColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val text = buildAnnotatedString {
+        append(title)
+        append(" ")
+        withLink(
+            LinkAnnotation.Clickable(
+                tag = "api_origin",
+                styles = TextLinkStyles(
+                    style = SpanStyle(
+                        color = suffixColor,
+                        fontSize = 18.sp,
+                    ),
+                ),
+                linkInteractionListener = { showExplanation = true },
+            ),
+        ) {
+            append("(API)")
+        }
+    }
+    Text(text, style = MaterialTheme.typography.headlineSmall)
     if (showExplanation) {
         AlertDialog(
             onDismissRequest = { showExplanation = false },

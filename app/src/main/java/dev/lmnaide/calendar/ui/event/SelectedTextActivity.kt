@@ -50,7 +50,7 @@ class SelectedTextActivity : ComponentActivity() {
                             Toast.makeText(this@SelectedTextActivity, message, Toast.LENGTH_SHORT).show()
                             finish()
                         },
-                        onMoreOptions = { input, task, calendarId, people ->
+                        onMoreOptions = { input, task, calendarId, people, _, _ ->
                             startActivity(Intent(this@SelectedTextActivity, MainActivity::class.java)
                                 .putExtra("widget_edit", true)
                                 .putExtra("widget_text", input)

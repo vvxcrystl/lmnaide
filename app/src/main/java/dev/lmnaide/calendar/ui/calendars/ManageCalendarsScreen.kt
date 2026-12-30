@@ -118,6 +118,21 @@ class ManageCalendarsViewModel(private val repository: CalendarRepository, setti
         viewModelScope.launch { repository.deleteCalendar(calendar) }
     }
 
+    fun applyRemindersToUpcoming(calendar: CalendarEntity, onDone: (Int) -> Unit = {}) {
+        if (isSaving) return
+        isSaving = true
+        viewModelScope.launch {
+            try {
+                val count = withContext(NonCancellable) {
+                    repository.applyCalendarRemindersToFutureEvents(calendar, settings.value.defaultReminderMinutes)
+                }
+                onDone(count)
+            } finally {
+                isSaving = false
+            }
+        }
+    }
+
     companion object {
         val Factory = appViewModelFactory { container, _ -> ManageCalendarsViewModel(container.repository, container.settings) }
     }
@@ -227,6 +242,7 @@ fun ManageCalendarsScreen(
             settings = settings,
             isSaving = viewModel.isSaving,
             onSave = { updated -> viewModel.save(updated) { closeEditor() } },
+            onApplyToUpcoming = { updated -> viewModel.applyRemindersToUpcoming(updated) { closeEditor() } },
             onDismiss = { if (!viewModel.isSaving) closeEditor() },
         )
     }
@@ -248,6 +264,7 @@ private fun CalendarDialog(
     settings: Settings,
     isSaving: Boolean,
     onSave: (CalendarEntity) -> Unit,
+    onApplyToUpcoming: (CalendarEntity) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by remember(initial.id) { mutableStateOf(initial.name) }
@@ -261,6 +278,7 @@ private fun CalendarDialog(
     val oldEffective = initial.newEventReminders(settings.defaultReminderMinutes).distinct().sorted()
     val newEffective = (normalizedReminders ?: listOfNotNull(settings.defaultReminderMinutes)).distinct().sorted()
     val updatesFutureEvents = initial.id != 0L && oldEffective != newEffective
+    var confirmApplyUpcoming by remember { mutableStateOf(false) }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(if (initial.id == 0L) "New calendar" else "Edit calendar") },
@@ -289,6 +307,8 @@ private fun CalendarDialog(
                     accent = Color(color),
                     use24h = settings.use24Hour,
                     updatesFutureEvents = updatesFutureEvents,
+                    canApplyToUpcoming = initial.id != 0L && !updatesFutureEvents,
+                    onApplyToUpcoming = { confirmApplyUpcoming = true },
                     onChange = { reminders = it },
                 )
                 if (dev.lmnaide.calendar.BuildConfig.CLOUD_ENABLED) {
@@ -357,6 +377,18 @@ private fun CalendarDialog(
         },
         dismissButton = { TextButton(onClick = onDismiss, enabled = !isSaving) { Text("Cancel") } },
     )
+    if (confirmApplyUpcoming) {
+        ConfirmDialog(
+            title = "Apply to upcoming events?",
+            text = "Replaces custom notifications on upcoming events in this calendar with these notifications.",
+            confirmLabel = "Apply",
+            onConfirm = {
+                confirmApplyUpcoming = false
+                onApplyToUpcoming(initial.copy(defaultReminders = normalizedReminders))
+            },
+            onDismiss = { confirmApplyUpcoming = false },
+        )
+    }
 }
 
 /**
@@ -371,6 +403,8 @@ private fun DefaultRemindersSelector(
     accent: Color,
     use24h: Boolean,
     updatesFutureEvents: Boolean,
+    canApplyToUpcoming: Boolean = false,
+    onApplyToUpcoming: (() -> Unit)? = null,
     onChange: (List<Int>?) -> Unit,
 ) {
     val shown = (reminders ?: listOfNotNull(appDefault)).distinct().sorted()
@@ -421,6 +455,9 @@ private fun DefaultRemindersSelector(
             if (reminders != null) {
                 TextButton(onClick = { onChange(null) }) { Text("Use Settings") }
             }
+        }
+        if (canApplyToUpcoming && onApplyToUpcoming != null) {
+            TextButton(onClick = onApplyToUpcoming) { Text("Apply to upcoming events") }
         }
     }
     if (picking) {

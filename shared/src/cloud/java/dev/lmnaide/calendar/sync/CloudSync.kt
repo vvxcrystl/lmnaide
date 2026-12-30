@@ -132,7 +132,7 @@ class CloudSync(
             }
         }
         scope.launch {
-            combine(repository.events, repository.calendars) { _, _ -> Unit }
+            combine(repository.events, repository.calendars, repository.taskLists) { _, _, _ -> Unit }
                 .debounce(700)
                 .collect { requestSync() }
         }
@@ -523,10 +523,15 @@ class CloudSync(
 
     suspend fun pending(): List<Pending> = db.withTransaction {
         val calendars = db.calendarDao().getAll().associateBy { it.id }
+        val taskLists = db.taskListDao().getAll().associateBy { it.id }
         val events = db.eventDao().getAll().associateBy { it.id }
         val calendarIds = mutableMapOf<Long, String>()
         sql.query("SELECT localId,remoteId FROM sync_meta WHERE kind='calendar'").use {
             while (it.moveToNext()) calendarIds[it.getLong(0)] = it.getString(1)
+        }
+        val taskListIds = mutableMapOf<Long, String>()
+        sql.query("SELECT localId,remoteId FROM sync_meta WHERE kind='taskList'").use {
+            while (it.moveToNext()) taskListIds[it.getLong(0)] = it.getString(1)
         }
         data class Row(
             val kind: String,
@@ -539,7 +544,7 @@ class CloudSync(
         )
         val groups = linkedMapOf<String, MutableList<Row>>()
         sql.query(
-            "SELECT kind,localId,remoteId,version,generation,deleted,opGroup FROM sync_meta WHERE dirty=1 ORDER BY CASE kind WHEN 'calendar' THEN 0 ELSE 1 END,localId"
+            "SELECT kind,localId,remoteId,version,generation,deleted,opGroup FROM sync_meta WHERE dirty=1 ORDER BY CASE kind WHEN 'calendar' THEN 0 WHEN 'taskList' THEN 1 ELSE 2 END,localId"
         ).use { rows ->
             while (rows.moveToNext()) {
                 val kind = rows.getString(0)
@@ -573,6 +578,12 @@ class CloudSync(
                                 .put("defaultImportance", c.defaultImportance?.name ?: JSONObject.NULL)
                                 .apply { c.defaultReminders?.let { put("defaultReminders", JSONArray(it)) } }
                         }
+                    else if (row.kind == "taskList")
+                        taskLists[row.localId]?.let { l ->
+                            JSONObject()
+                                .put("name", l.name)
+                                .put("sortOrder", l.sortOrder)
+                        }
                     else
                         events[row.localId]?.let { e ->
                             JSONObject()
@@ -592,6 +603,7 @@ class CloudSync(
                                 .put("kind", e.kind.name)
                                 .put("completions", JSONArray(e.completions))
                                 .put("importance", e.importance?.name ?: JSONObject.NULL)
+                                .put("taskListId", e.taskListId?.let { taskListIds[it] } ?: JSONObject.NULL)
                         }
                 if (!row.deleted && data == null) return@mapNotNull null
                 val change = JSONObject()
@@ -630,14 +642,16 @@ class CloudSync(
                         var recoveredNow = 0
                         var validationFailure: SyncValidationFailure? = null
                         try {
+                            val needTaskListBackfill = !prefs.getBoolean("synced_task_lists_v1", false)
                             visitSyncPages(
-                                initialCursor = prefs.getLong("cursor", 0),
+                                initialCursor = if (needTaskListBackfill) 0L else prefs.getLong("cursor", 0),
                                 request = { cursor, includeChanges ->
                                     request(
                                         prefs.getString("server", "").orEmpty(),
                                         "sync",
                                         JSONObject()
                                             .put("cursor", cursor)
+                                            .put("capabilities", JSONArray().put("taskLists"))
                                             .put("changes", JSONArray(if (includeChanges) sent.map { it.change } else emptyList<JSONObject>())),
                                         token,
                                     )
@@ -647,10 +661,13 @@ class CloudSync(
                                 applyPage = { response ->
                                     conflictCount += response.optJSONArray("conflicts")?.length() ?: 0
                                     recoveredNow += apply(response.getJSONArray("records"), sent)
-                                    prefs.edit()
+                                    val editor = prefs.edit()
                                         .putLong("cursor", response.getLong("cursor"))
                                         .putLong("lastSync", System.currentTimeMillis())
-                                        .commit()
+                                    if (!response.optBoolean("more", false)) {
+                                        editor.putBoolean("synced_task_lists_v1", true)
+                                    }
+                                    editor.commit()
                                 },
                             )
                         } catch (e: SyncValidationFailure) {
@@ -750,7 +767,11 @@ class CloudSync(
         }
         if (!safelyMarked) return null
         val name = affected.firstNotNullOfOrNull { pending ->
-            val table = if (pending.kind == "event") "events" else "calendars"
+            val table = when (pending.kind) {
+                "event" -> "events"
+                "taskList" -> "task_lists"
+                else -> "calendars"
+            }
             sql.query("SELECT ${if (pending.kind == "event") "title" else "name"} FROM $table WHERE id=?", arrayOf<Any>(pending.localId))
                 .use { if (it.moveToFirst()) it.getString(0) else null }
         } ?: "local change"
@@ -766,8 +787,17 @@ class CloudSync(
                 (0 until records.length())
                     .map { records.getJSONObject(it) }
                     .sortedBy {
-                        if (it.getString("kind") == "calendar" && !it.getBoolean("deleted")) 0
-                        else if (it.getString("kind") == "event") 1 else 2
+                        val kind = it.getString("kind")
+                        val deleted = it.getBoolean("deleted")
+                        when {
+                            kind == "calendar" && !deleted -> 0
+                            kind == "taskList" && !deleted -> 1
+                            kind == "event" && !deleted -> 2
+                            kind == "calendar" -> 3
+                            kind == "taskList" -> 4
+                            kind == "event" -> 5
+                            else -> 6
+                        }
                     }
             for (r in ordered) {
                 val kind = r.getString("kind")
@@ -797,10 +827,17 @@ class CloudSync(
                 val deleted = r.getBoolean("deleted")
                 if (deleted) {
                     if (old != null) {
-                        if (kind == "calendar") {
-                            recovered += recoverUnsentEvents(localId)
-                            sql.execSQL("DELETE FROM calendars WHERE id=?", arrayOf<Any>(localId))
-                        } else db.eventDao().get(localId)?.let { db.eventDao().delete(it) }
+                        when (kind) {
+                            "calendar" -> {
+                                recovered += recoverUnsentEvents(localId)
+                                sql.execSQL("DELETE FROM calendars WHERE id=?", arrayOf<Any>(localId))
+                            }
+                            "taskList" -> {
+                                db.eventDao().clearTaskList(localId)
+                                sql.execSQL("DELETE FROM task_lists WHERE id=?", arrayOf<Any>(localId))
+                            }
+                            else -> db.eventDao().get(localId)?.let { db.eventDao().delete(it) }
+                        }
                     } else localId = -(System.nanoTime().and(Long.MAX_VALUE))
                 } else {
                     val d = r.getJSONObject("data")
@@ -822,6 +859,16 @@ class CloudSync(
                         val exists = db.calendarDao().getAll().any { it.id == localId }
                         if (!exists) localId = db.calendarDao().insert(value)
                         else db.calendarDao().update(value)
+                    } else if (kind == "taskList") {
+                        val value =
+                            TaskListEntity(
+                                id = localId,
+                                name = d.getString("name"),
+                                sortOrder = d.getInt("sortOrder"),
+                            )
+                        val exists = db.taskListDao().getAll().any { it.id == localId }
+                        if (!exists) localId = db.taskListDao().insert(value)
+                        else db.taskListDao().update(value)
                     } else {
                         val calendarId =
                             meta("calendar", d.getString("calendarId"))?.localId
@@ -849,6 +896,7 @@ class CloudSync(
                                 importance = d.nullString("importance")?.let(Importance::valueOf),
                                 people = local?.people ?: emptyList(),
                                 createdProgrammatically = d.optBoolean("createdProgrammatically", false),
+                                taskListId = d.nullString("taskListId")?.let { meta("taskList", it)?.localId },
                             )
                         if (local == null) localId = db.eventDao().insert(value)
                         else db.eventDao().update(value)
@@ -927,7 +975,7 @@ class CloudSync(
         }
 
     private fun JSONObject.nullString(key: String): String? =
-        if (isNull(key)) null else getString(key)
+        if (!has(key) || isNull(key)) null else getString(key)
 
     private fun JSONObject.longs(key: String): List<Long> =
         getJSONArray(key).let { array -> (0 until array.length()).map { array.getLong(it) } }

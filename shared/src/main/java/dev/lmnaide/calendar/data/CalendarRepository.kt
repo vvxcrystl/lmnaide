@@ -27,10 +27,15 @@ class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
     val db by lazy(database)
     private val calendarDao by lazy { db.calendarDao() }
     private val eventDao by lazy { db.eventDao() }
+    private val taskListDao by lazy { db.taskListDao() }
 
     // The calendar, drawer, reminders and quick add all consume these same snapshots.
     // Replay only real query results: an artificial empty list could clear reminder alarms.
     val calendars: Flow<List<CalendarEntity>> = flow { emitAll(calendarDao.observeAll()) }
+        .distinctUntilChanged()
+        .flowOn(Dispatchers.IO)
+        .shareIn(scope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), replay = 1)
+    val taskLists: Flow<List<TaskListEntity>> = flow { emitAll(taskListDao.observeAll()) }
         .distinctUntilChanged()
         .flowOn(Dispatchers.IO)
         .shareIn(scope, SharingStarted.WhileSubscribed(5_000, replayExpirationMillis = 0), replay = 1)
@@ -47,6 +52,20 @@ class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
     suspend fun getAllEvents(): List<EventEntity> = eventDao.getAll()
 
     suspend fun getAllCalendars(): List<CalendarEntity> = calendarDao.getAll()
+
+    suspend fun getAllTaskLists(): List<TaskListEntity> = taskListDao.getAll()
+
+    suspend fun saveTaskList(list: TaskListEntity): Long =
+        if (list.id == 0L) taskListDao.insert(list) else list.id.also { taskListDao.update(list) }
+
+    suspend fun deleteTaskList(list: TaskListEntity) {
+        CloudDatabase.withOperationGroup(db) {
+            db.withTransaction {
+                eventDao.clearTaskList(list.id)
+                taskListDao.delete(list)
+            }
+        }
+    }
 
     suspend fun ensureDefaults() {
         if (calendarDao.count() == 0) {
@@ -143,6 +162,27 @@ class CalendarRepository(database: () -> AppDatabase, scope: CoroutineScope) {
             }
         }
     }
+
+    /** Updates every future event in [calendar] whose reminders differ from its default reminders. */
+    suspend fun applyCalendarRemindersToFutureEvents(
+        calendar: CalendarEntity,
+        appDefaultReminderMinutes: Int?,
+        now: Instant = Instant.now(),
+        zone: ZoneId = ZoneId.systemDefault(),
+    ): Int =
+        db.withTransaction {
+            val updated = futureEventsNeedingReminderUpdate(
+                previous = calendar,
+                calendar = calendar,
+                events = eventDao.getByCalendar(calendar.id),
+                appDefaultReminderMinutes = appDefaultReminderMinutes,
+                now = now,
+                zone = zone,
+                force = true,
+            )
+            updated.forEach { eventDao.update(it) }
+            updated.size
+        }
 
     suspend fun deleteCalendar(calendar: CalendarEntity) = calendarDao.delete(calendar)
 

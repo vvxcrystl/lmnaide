@@ -21,6 +21,13 @@ enum class Importance(val label: String, val argb: Int) {
     HIGH("High", 0xFFEA4335.toInt()),
 }
 
+@Entity(tableName = "task_lists")
+data class TaskListEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val name: String,
+    @ColumnInfo(defaultValue = "0") val sortOrder: Int = 0,
+)
+
 @Entity(tableName = "calendars")
 data class CalendarEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -54,8 +61,14 @@ data class CalendarEntity(
             childColumns = ["calendarId"],
             onDelete = ForeignKey.CASCADE,
         ),
+        ForeignKey(
+            entity = TaskListEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["taskListId"],
+            onDelete = ForeignKey.SET_NULL,
+        ),
     ],
-    indices = [Index("calendarId")],
+    indices = [Index("calendarId"), Index("taskListId")],
 )
 data class EventEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -83,6 +96,8 @@ data class EventEntity(
     @ColumnInfo(defaultValue = "'[]'") val people: List<dev.lmnaide.calendar.contacts.EventPerson> = emptyList(),
     /** Assigned by the server when an event is created through the calendar API. */
     @ColumnInfo(defaultValue = "0") val createdProgrammatically: Boolean = false,
+    /** The custom task list, or null for My Tasks. */
+    @ColumnInfo(defaultValue = "NULL") val taskListId: Long? = null,
 ) {
     val isTask: Boolean get() = kind == EventKind.TASK
 

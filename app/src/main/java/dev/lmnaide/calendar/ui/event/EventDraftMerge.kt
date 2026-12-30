@@ -30,6 +30,7 @@ internal fun mergeEventDraft(
     val reminders = changed(draftState.reminders != opened.reminders, original.reminders != latest.reminders, "reminders")
     val kind = changed(draftState.kind != opened.kind, original.kind != latest.kind, "event type")
     val importance = changed(draftState.importance != opened.importance, original.importance != latest.importance, "importance")
+    val taskList = changed(draftState.taskListId != opened.taskListId, original.taskListId != latest.taskListId, "task list")
     val recurrence = changed(draftState.recurrence != opened.recurrence, original.recurrence != latest.recurrence, "repeat rule")
     val recurrenceUntil = changed(
         draftState.recurrenceUntil != opened.recurrenceUntil,
@@ -61,6 +62,7 @@ internal fun mergeEventDraft(
             reminders = if (reminders) draft.reminders else latest.reminders,
             kind = if (kind) draft.kind else latest.kind,
             importance = if (importance) draft.importance else latest.importance,
+            taskListId = if (taskList) draft.taskListId else latest.taskListId,
             people = if (people) draft.people else latest.people,
             // These fields are not edited here; retain completions and exceptions from the newest row.
             exceptions = latest.exceptions,

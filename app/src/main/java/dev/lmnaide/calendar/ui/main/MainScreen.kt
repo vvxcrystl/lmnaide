@@ -97,6 +97,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lmnaide.calendar.data.CalendarView
 import dev.lmnaide.calendar.domain.EditScope
 import dev.lmnaide.calendar.domain.Occurrence
+import dev.lmnaide.calendar.domain.TaskListFilter
 import dev.lmnaide.calendar.ui.EventLink
 import dev.lmnaide.calendar.ui.event.QuickAddSheet
 import dev.lmnaide.calendar.ui.event.QuickAddViewModel
@@ -118,7 +119,7 @@ import java.time.YearMonth
 fun MainScreen(
     onOpenEvent: (EventLink) -> Unit,
     onCreateEvent: (date: LocalDate, minute: Int, durationMinutes: Int) -> Unit,
-    onMoreOptions: (date: LocalDate, task: Boolean, text: String, calendarId: Long?, people: String) -> Unit,
+    onMoreOptions: (date: LocalDate, task: Boolean, text: String, calendarId: Long?, people: String, importance: String, taskListId: Long?) -> Unit,
     onSearch: () -> Unit,
     onSettings: () -> Unit,
     onManageCalendars: () -> Unit,
@@ -127,6 +128,8 @@ fun MainScreen(
 ) {
     val settings by viewModel.settings.collectAsStateWithLifecycle()
     val calendars by viewModel.calendars.collectAsStateWithLifecycle()
+    val taskLists by viewModel.taskLists.collectAsStateWithLifecycle()
+    val selectedTaskList by viewModel.selectedTaskList.collectAsStateWithLifecycle()
     val index by viewModel.index.collectAsStateWithLifecycle()
     val selectedDate by viewModel.selectedDate.collectAsStateWithLifecycle()
     val now = rememberNow()
@@ -342,6 +345,12 @@ fun MainScreen(
                                 )
                                 CalendarView.TASKS -> TasksView(
                                     index = index,
+                                    taskLists = taskLists,
+                                    selectedFilter = selectedTaskList,
+                                    onSelectFilter = viewModel::selectTaskList,
+                                    onCreateList = viewModel::createTaskList,
+                                    onRenameList = viewModel::renameTaskList,
+                                    onDeleteList = viewModel::deleteTaskList,
                                     today = today,
                                     use24h = settings.use24Hour,
                                     onOpenTask = openEvent,
@@ -422,12 +431,13 @@ fun MainScreen(
                             if (result == SnackbarResult.ActionPerformed) onOpenEvent(link)
                         }
                     },
-                    onMoreOptions = { text, task, calendarId, people ->
+                    onMoreOptions = { text, task, calendarId, people, importance, taskListId ->
                         quickAddOpen = false
-                        onMoreOptions(defaultDate, task, text, calendarId, people)
+                        onMoreOptions(defaultDate, task, text, calendarId, people, importance, taskListId)
                     },
                     viewModel = viewModel(factory = QuickAddViewModel.Factory),
                     initialTask = true.takeIf { tasksView },
+                    initialTaskListId = (selectedTaskList as? TaskListFilter.Custom)?.listId.takeIf { tasksView },
                     // Queues behind the "added" snackbar instead of a toast covering it.
                     onClockAlarmMessage = { message ->
                         scope.launch { snackbars.showSnackbar(message, withDismissAction = true, duration = SnackbarDuration.Long) }
