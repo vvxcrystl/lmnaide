@@ -5,6 +5,12 @@ import dev.lmnaide.calendar.data.EventEntity
 import dev.lmnaide.calendar.data.Importance
 import java.time.LocalDate
 
+sealed interface TaskListFilter {
+    data object All : TaskListFilter
+    data object Default : TaskListFilter
+    data class Custom(val listId: Long) : TaskListFilter
+}
+
 /** Expands the visible events into occurrences for any date range. */
 class EventIndex(
     events: List<EventEntity>,
@@ -19,7 +25,14 @@ class EventIndex(
     // The tasks list ignores the Tasks toggle, which only hides tasks from the calendar views.
     private val visibleTasks = events.filter { it.isTask && calendarsById[it.calendarId]?.visible == true }
 
-    fun tasks(today: LocalDate): TaskList = TaskList.build(visibleTasks, calendarsById, today)
+    fun tasks(today: LocalDate, filter: TaskListFilter = TaskListFilter.All): TaskList {
+        val filtered = when (filter) {
+            TaskListFilter.All -> visibleTasks
+            TaskListFilter.Default -> visibleTasks.filter { it.taskListId == null }
+            is TaskListFilter.Custom -> visibleTasks.filter { it.taskListId == filter.listId }
+        }
+        return TaskList.build(filtered, calendarsById, today)
+    }
 
     fun occurrences(from: LocalDate, to: LocalDate): List<Occurrence> =
         visibleEvents

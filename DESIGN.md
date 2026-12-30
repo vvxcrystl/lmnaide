@@ -44,7 +44,7 @@ Always use theme roles in Compose. Never hard-code chrome colors, because dynami
 
 ### Event palette
 
-Google Calendar's eleven event colors (`ui/common/EventColors.kt`): Tomato `#D50000`, Flamingo `#E67C73`, Tangerine `#F4511E`, Banana `#F6BF26`, Sage `#33B679`, Basil `#0B8043`, Peacock `#039BE5`, Blueberry `#3F51B5`, Lavender `#7986CB`, Grape `#8E24AA`, Graphite `#616161`.
+Google Calendar's eleven event colors plus ten extended shades (`ui/common/EventColors.kt`): Tomato `#D50000`, Flamingo `#E67C73`, Tangerine `#F4511E`, Banana `#F6BF26`, Sage `#33B679`, Basil `#0B8043`, Peacock `#039BE5`, Blueberry `#3F51B5`, Lavender `#7986CB`, Grape `#8E24AA`, Graphite `#616161`, Raspberry `#880E4F`, Blossom `#FFD6E7`, Cocoa `#5D4037`, Apricot `#FFE0B2`, Lagoon `#006064`, Seafoam `#B2DFDB`, Sapphire `#0D47A1`, Sky `#BBDEFB`, Violet `#4527A0`, Lilac `#E1BEE7`.
 
 - **Text on a chip:** dark ink `#1F1F1F` when the background's luminance is above 0.55, otherwise white.
 - **Past and completed items** blend 55% toward the surface color. Their text becomes ink at 75% opacity when the faded background's luminance is above 0.3, otherwise white at 75%.
@@ -116,7 +116,7 @@ Radius follows hierarchy: the denser and smaller the element, the tighter the co
 | View | Key measurements |
 |---|---|
 | Hour grid (Day, 3 days, Week) | 56dp per hour, 52dp hour gutter, 22dp all-day lanes. Lanes collapse to 2 plus "+N" when there are more than 3 |
-| Month | 26dp date header, 17dp chips with 1dp gaps. When a cell overflows, its last row becomes "+N" |
+| Month | 3-letter weekday headers (today highlighted), 6-week grid of 8dp-radius `surfaceContainerLow` day cells with 2dp gaps (faint border on Jet Black), 34×21dp primary pill for today, 18dp clipped chips with 2dp gaps. When a cell overflows, its last row becomes "+N" |
 | Schedule | 52dp date column, 112dp month banners, 6dp gaps between cards |
 | Mini month | 40dp rows, 32dp date circles, 4dp event dots |
 | Tasks | 56dp rows, 20dp margin, check circle in a 48dp target |
@@ -148,7 +148,8 @@ A grid block with room for only one line centers it with no vertical padding, so
 
 A list of every task in the visible calendars, opened from the drawer like the other views. It ignores the drawer's Tasks checkbox, which only hides tasks from the calendar views.
 
-- Sections in titleSmall: "Overdue" in error, then "Today", "Tomorrow" and dates ("Thu, Dec 18") in primary. Each row has a check circle in the task's color that ticks it in place, the title in bodyLarge, and a bodyMedium line with the date (overdue and completed only), time and repeat rule.
+- A scrollable top tab strip switches between "All", "My Tasks", any custom task lists, and "+ New list". Custom lists can be renamed or deleted (moving their tasks back to "My Tasks") from the list card's overflow menu.
+- Tasks sit inside a 16dp-radius `surfaceContainerLow` card, with a separate collapsible "Completed (N)" card below. Sections in titleSmall: "Overdue" in error, then "Today", "Tomorrow" and dates ("Thu, Dec 18") in primary. Each row has a check circle in the task's color that ticks it in place, the title in bodyLarge, and a bodyMedium line with the date (overdue and completed only), time and repeat rule.
 - A repeating task shows its next open occurrence, plus its latest missed one from the last 30 days.
 - "Completed (N)" folds away completed tasks that were due 30 days ago or later. Ticking a task shows "Task completed" with Undo.
 - Ticking saves at once, but the row stays put for 650 ms with its check filled and the strike-through drawn across the title, then moves. Each tick restarts the wait, so several quick ticks move together. With system animations off, rows move at once.
@@ -214,7 +215,7 @@ Pickers use M3 dialogs. Choices that close as soon as you pick are radio dialogs
 
 ### Event page
 
-A colored square, the title in headlineSmall, then when it happens, the repeat rule, importance (a flag icon in its color, the level, and what it does), location (taps open maps), notifications, calendar and description. Tasks show "Task" or "Task, completed" and a tonal "Mark completed" / "Mark uncompleted" button.
+A colored square, the title in headlineSmall (with an inline tappable "(API)" suffix for API-created events), then when it happens, the repeat rule, importance (a flag icon in its color and the level), Clock alarms when high importance, location (taps open maps), notifications, calendar and description. Tasks show "Task" or "Task, completed" and a tonal "Mark completed" / "Mark uncompleted" button.
 
 ### Settings
 

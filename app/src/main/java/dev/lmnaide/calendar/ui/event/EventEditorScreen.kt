@@ -34,6 +34,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Checklist
 import androidx.compose.material.icons.outlined.Event
 import androidx.compose.material.icons.outlined.Group
 import androidx.compose.material.icons.outlined.LocationOn
@@ -76,6 +77,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import dev.lmnaide.calendar.contacts.PeopleEditor
 import dev.lmnaide.calendar.data.Recurrence
 import dev.lmnaide.calendar.data.SyncLimits
+import dev.lmnaide.calendar.data.TaskListEntity
 import dev.lmnaide.calendar.ui.EventLink
 import dev.lmnaide.calendar.ui.common.ColorDot
 import dev.lmnaide.calendar.ui.common.ConfirmDialog
@@ -90,7 +92,7 @@ import dev.lmnaide.calendar.ui.common.TimePickerModal
 import java.time.LocalDate
 
 private enum class EditorDialog {
-    StartDate, StartTime, EndDate, EndTime, Repeat, RepeatEnd, RepeatUntil, Reminder, Calendar, Color, Scope, Discard
+    StartDate, StartTime, EndDate, EndTime, Repeat, RepeatEnd, RepeatUntil, Reminder, TaskList, Calendar, Color, Scope, Discard
 }
 
 internal val TimedReminders = listOf(0, 5, 10, 15, 30, 60, 120, 24 * 60, 7 * 24 * 60)
@@ -105,6 +107,7 @@ fun EventEditorScreen(
 ) {
     val state = viewModel.state
     val calendars by viewModel.calendars.collectAsStateWithLifecycle()
+    val taskLists by viewModel.taskLists.collectAsStateWithLifecycle()
     var dialog by rememberSaveable { mutableStateOf<EditorDialog?>(null) }
     val use24h = viewModel.use24Hour
     val requestClockAlarm = rememberClockAlarmRequester()
@@ -240,7 +243,7 @@ fun EventEditorScreen(
                                 modifier = Modifier.weight(1f),
                             )
                             IconButton(
-                                onClick = { viewModel.update { it.copy(reminders = it.reminders - minutes) } },
+                                onClick = { viewModel.removeReminder(minutes) },
                                 modifier = Modifier.size(32.dp),
                             ) {
                                 Icon(Icons.Default.Close, contentDescription = "Remove notification", modifier = Modifier.size(18.dp))
@@ -260,6 +263,12 @@ fun EventEditorScreen(
             }
             Divider()
 
+            Reveal(state.isTask) {
+                val listName = taskLists.firstOrNull { it.id == state.taskListId }?.name ?: "My Tasks"
+                EditorRow(icon = Icons.Outlined.Checklist, onClick = { dialog = EditorDialog.TaskList }) {
+                    Text(listName, style = MaterialTheme.typography.bodyLarge)
+                }
+            }
             EditorRow(icon = Icons.Outlined.Event, onClick = { dialog = EditorDialog.Calendar }) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     calendar?.let { ColorDot(Color(it.color), Modifier.padding(end = 12.dp)) }
@@ -325,7 +334,15 @@ fun EventEditorScreen(
                 existing = state.reminders,
                 allDay = state.allDay,
                 use24h = use24h,
-                onAdd = { minutes -> viewModel.update { it.copy(reminders = (it.reminders + minutes).sorted()) } },
+                onAdd = { minutes -> viewModel.addReminder(minutes) },
+                onDismiss = { dialog = null },
+            )
+            EditorDialog.TaskList -> OptionsDialog(
+                title = "Task list",
+                options = listOf<TaskListEntity?>(null) + taskLists,
+                selected = taskLists.firstOrNull { it.id == state.taskListId },
+                label = { it?.name ?: "My Tasks" },
+                onSelect = { picked -> viewModel.update { it.copy(taskListId = picked?.id) } },
                 onDismiss = { dialog = null },
             )
             EditorDialog.Calendar -> OptionsDialog(

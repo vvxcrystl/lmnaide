@@ -42,7 +42,7 @@ object Routes {
     const val SETTINGS = "settings?page={page}"
     const val CALENDARS = "calendars?edit={edit}"
     const val EVENT = "event/{eventId}/{instance}"
-    const val EDIT = "edit?eventId={eventId}&instance={instance}&date={date}&minute={minute}&duration={duration}&allDay={allDay}&task={task}&text={text}&calendar={calendar}&people={people}&sharedEvent={sharedEvent}"
+    const val EDIT = "edit?eventId={eventId}&instance={instance}&date={date}&minute={minute}&duration={duration}&allDay={allDay}&task={task}&text={text}&calendar={calendar}&people={people}&sharedEvent={sharedEvent}&importance={importance}&taskList={taskList}"
 
     const val NO_VALUE = Long.MIN_VALUE
 
@@ -63,8 +63,19 @@ object Routes {
      * minutes, or -1 for the default. [text] is a quick add sentence to fill the editor from, and
      * [calendarId] the calendar it picked.
      */
-    fun newEvent(date: LocalDate, minute: Int = -1, duration: Int = -1, allDay: Boolean = false, task: Boolean = false, text: String = "", calendarId: Long? = null, people: String = "[]") =
-        "edit?date=${date.toEpochDay()}&minute=$minute&duration=$duration&allDay=$allDay&task=$task&text=${Uri.encode(text)}&calendar=${calendarId ?: NO_VALUE}&people=${Uri.encode(people)}"
+    fun newEvent(
+        date: LocalDate,
+        minute: Int = -1,
+        duration: Int = -1,
+        allDay: Boolean = false,
+        task: Boolean = false,
+        text: String = "",
+        calendarId: Long? = null,
+        people: String = "[]",
+        importance: String = "",
+        taskListId: Long? = null,
+    ) =
+        "edit?date=${date.toEpochDay()}&minute=$minute&duration=$duration&allDay=$allDay&task=$task&text=${Uri.encode(text)}&calendar=${calendarId ?: NO_VALUE}&people=${Uri.encode(people)}&importance=${Uri.encode(importance)}&taskList=${taskListId ?: NO_VALUE}"
 }
 
 /**
@@ -134,7 +145,9 @@ fun CalendarNavHost(pendingLink: StateFlow<EventLink?>, onLinkHandled: () -> Uni
             MainScreen(
                 onOpenEvent = { nav.navigate(Routes.event(it)) },
                 onCreateEvent = { date, minute, duration -> nav.navigate(Routes.newEvent(date, minute, duration)) },
-                onMoreOptions = { date, task, text, calendarId, people -> nav.navigate(Routes.newEvent(date, task = task, text = text, calendarId = calendarId, people = people)) },
+                onMoreOptions = { date, task, text, calendarId, people, importance, taskListId ->
+                    nav.navigate(Routes.newEvent(date, task = task, text = text, calendarId = calendarId, people = people, importance = importance, taskListId = taskListId))
+                },
                 onSearch = { nav.navigate(Routes.SEARCH) },
                 onSettings = { nav.navigate(Routes.settings()) },
                 onManageCalendars = { nav.navigate(Routes.calendars()) },
@@ -168,6 +181,8 @@ fun CalendarNavHost(pendingLink: StateFlow<EventLink?>, onLinkHandled: () -> Uni
                 navArgument("text") { type = NavType.StringType; defaultValue = "" },
                 navArgument("calendar") { type = NavType.LongType; defaultValue = Routes.NO_VALUE },
                 navArgument("sharedEvent") { type = NavType.StringType; defaultValue = "" },
+                navArgument("importance") { type = NavType.StringType; defaultValue = "" },
+                navArgument("taskList") { type = NavType.LongType; defaultValue = Routes.NO_VALUE },
             ),
         ) { entry ->
             EventEditorScreen(

@@ -8,23 +8,45 @@ import androidx.room.TypeConverters
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [CalendarEntity::class, EventEntity::class], version = 8, exportSchema = false)
+@Database(
+    entities = [CalendarEntity::class, EventEntity::class, TaskListEntity::class],
+    version = 9,
+    exportSchema = false,
+)
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
     abstract fun calendarDao(): CalendarDao
 
     abstract fun eventDao(): EventDao
 
+    abstract fun taskListDao(): TaskListDao
+
     companion object {
         fun build(context: Context): AppDatabase =
             Room.databaseBuilder(context, AppDatabase::class.java, "calendar.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8)
+                .addMigrations(
+                    MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5,
+                    MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8, MIGRATION_8_9,
+                )
                 .addCallback(object : Callback() {
                     override fun onOpen(db: SupportSQLiteDatabase) {
                         dev.lmnaide.calendar.sync.CloudDatabase.install(db)
                     }
                 })
                 .build()
+
+        /** Adds custom task lists; existing tasks stay in My Tasks with a null taskListId. */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS task_lists (id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, name TEXT NOT NULL, sortOrder INTEGER NOT NULL DEFAULT 0)"
+                )
+                db.execSQL(
+                    "ALTER TABLE events ADD COLUMN taskListId INTEGER DEFAULT NULL REFERENCES task_lists(id) ON DELETE SET NULL"
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS index_events_taskListId ON events(taskListId)")
+            }
+        }
 
         /** Adds default notifications per calendar; null keeps the app-wide default. */
         private val MIGRATION_7_8 = object : Migration(7, 8) {

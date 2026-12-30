@@ -81,7 +81,7 @@ import dev.lmnaide.calendar.data.Recurrence
 import dev.lmnaide.calendar.domain.CanadianHolidays
 import dev.lmnaide.calendar.domain.EditScope
 import dev.lmnaide.calendar.ui.common.HolidayBanner
-import dev.lmnaide.calendar.ui.common.ApiOriginTag
+import dev.lmnaide.calendar.ui.common.ApiOriginTitle
 import dev.lmnaide.calendar.ui.EventLink
 import dev.lmnaide.calendar.ui.common.ConfirmDialog
 import dev.lmnaide.calendar.ui.common.Fmt
@@ -206,10 +206,14 @@ fun EventDetailScreen(
                 Spacer(Modifier.width(20.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     SelectionContainer {
-                        Text(event.title.ifBlank { "(No title)" }, style = MaterialTheme.typography.headlineSmall)
+                        val titleText = event.title.ifBlank { "(No title)" }
+                        if (event.createdProgrammatically) {
+                            ApiOriginTitle(titleText)
+                        } else {
+                            Text(titleText, style = MaterialTheme.typography.headlineSmall)
+                        }
                     }
                     Spacer(Modifier.height(2.dp))
-                    if (event.createdProgrammatically) ApiOriginTag()
                     if (event.isTask) {
                         Text(
                             if (occurrence.completed) "Task, completed" else "Task",
@@ -232,18 +236,7 @@ fun EventDetailScreen(
 
             event.importance?.let { importance ->
                 DetailRow(icon = Icons.Outlined.Flag, tint = Color(importance.argb)) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("${importance.label} importance", style = MaterialTheme.typography.bodyLarge)
-                        Text(
-                            when (importance) {
-                                Importance.LOW -> "Reminders arrive silently"
-                                Importance.MEDIUM -> "Standard reminders with sound"
-                                Importance.HIGH -> "A reminder 30 min before, then alerts at start that repeat until you respond"
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
+                    Text("${importance.label} importance", style = MaterialTheme.typography.bodyLarge)
                 }
             }
             if (event.importance == Importance.HIGH) {
@@ -384,23 +377,20 @@ private fun ClockAlarmRow(alarms: List<ClockAlarmState>, use24h: Boolean, today:
                 val day = alarm.at.toLocalDate()
                 val time = Fmt.time(alarm.at.toLocalTime(), use24h) + if (day == today) "" else ", ${Fmt.dayMedium(day, today)}"
                 Text("Clock alarm at $time", style = MaterialTheme.typography.bodyLarge)
-                Text(
-                    when {
-                        status == ClockAlarmStatus.UNSUPPORTED_TIME -> "Clock can't use this time because of a clock change"
-                        status == ClockAlarmStatus.TOO_EARLY -> "Goes to Clock a day ahead"
-                        sent -> "Added to Clock"
-                        else -> "Not in Clock yet"
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                val subtitle = when {
+                    status == ClockAlarmStatus.UNSUPPORTED_TIME -> "Clock can't use this time because of a clock change"
+                    status == ClockAlarmStatus.TOO_EARLY -> null
+                    sent -> "Added to Clock"
+                    else -> "Not in Clock yet"
+                }
+                if (subtitle != null) {
+                    Text(
+                        subtitle,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
-            Text(
-                "Clock won't follow edits or deletes here. Change or delete alarms in Clock.",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 4.dp),
-            )
             if (alarms.any { it.status == ClockAlarmStatus.READY && !it.sent }) {
                 TextButton(onClick = onSend, modifier = Modifier.padding(top = 2.dp).offset(x = (-12).dp)) { Text("Add to Clock") }
             }

@@ -330,6 +330,7 @@ function eventView(record, timeZone) {
     location: data.location || "",
     description: data.description || "",
     kind: data.kind ?? "EVENT",
+    taskListId: data.taskListId ?? null,
     recurrence: data.recurrence ?? "NONE",
     recurrenceUntil: data.recurrenceUntil ?? null,
     color: data.color ?? null,
@@ -431,12 +432,14 @@ const CALENDAR_NAME_SCHEMA = {
 const IMPORTANCE_SCHEMA = {
   type: ["string", "null"],
   enum: ["LOW", "MEDIUM", "HIGH", null],
-  description: "Event importance.",
+  description:
+    "Event importance. On create_event, omit it to inherit the calendar's defaultImportance, or pass null for no importance. On update_event, omit it to keep the current importance.",
 };
 const REMINDERS_SCHEMA = {
   type: "array",
   items: { type: "integer" },
-  description: "Notification offsets in minutes before the start (0-525600).",
+  description:
+    "Notification offsets in minutes before the start (0-525600). On create_event, omit it to inherit the calendar's defaultReminders, or pass [] for no notifications. On update_event, omit it to keep the current reminders.",
 };
 const COLOR_SCHEMA = {
   type: ["integer", "null"],
@@ -468,6 +471,10 @@ const EVENT_PROPERTIES = {
   importance: IMPORTANCE_SCHEMA,
   reminders: REMINDERS_SCHEMA,
   kind: { type: "string", enum: KINDS, description: "EVENT or TASK." },
+  taskListId: {
+    type: ["string", "null"],
+    description: "Task list id for TASK events, or null for no list.",
+  },
   recurrence: RECURRENCE_SCHEMA,
   recurrenceUntil: RECURRENCE_UNTIL_SCHEMA,
   color: COLOR_SCHEMA,
@@ -516,6 +523,8 @@ const TOOLS = [
     description:
       "Create an event. calendarId or calendarName plus title and start are required. " +
       "A date-only start with allDay true is UTC midnight; the end then defaults to start + 1 day. " +
+      "Omit reminders or importance to inherit the calendar's defaultReminders or defaultImportance; " +
+      "pass reminders: [] or importance: null to override them. " +
       "Pass a stable id to make retries safe (a repeated id returns a conflict).",
     inputSchema: {
       type: "object",
@@ -530,7 +539,8 @@ const TOOLS = [
   {
     name: "update_event",
     description:
-      "Update fields on an existing event. Any subset of fields may be sent. The current version is " +
+      "Update fields on an existing event. Any subset of fields may be sent; omitted reminders and " +
+      "importance keep their current values, while reminders: [] and importance: null clear them. The current version is " +
       "fetched automatically when version is omitted; a stale version is rejected.",
     inputSchema: {
       type: "object",
@@ -1030,6 +1040,12 @@ export function createMcpHandler({
     }
     if (Object.hasOwn(args, "reminders") && args.reminders != null) {
       body.reminders = minutesList(args.reminders, "reminders");
+    }
+    if (Object.hasOwn(args, "taskListId")) {
+      const value = args.taskListId;
+      if (value == null || value === "") body.taskListId = null;
+      else if (typeof value === "string" && value.length <= 200) body.taskListId = value;
+      else throw new ToolError("taskListId must be a non-empty string up to 200 characters, or null.");
     }
     if (Object.hasOwn(args, "color")) {
       const value = args.color;

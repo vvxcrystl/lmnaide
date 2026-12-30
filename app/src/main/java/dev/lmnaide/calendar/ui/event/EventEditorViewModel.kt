@@ -14,6 +14,7 @@ import dev.lmnaide.calendar.data.Importance
 import dev.lmnaide.calendar.data.Recurrence
 import dev.lmnaide.calendar.data.SettingsRepository
 import dev.lmnaide.calendar.data.SyncLimits
+import dev.lmnaide.calendar.data.TaskListEntity
 import dev.lmnaide.calendar.domain.SmartEventDraft
 import dev.lmnaide.calendar.domain.SmartEventParser
 import dev.lmnaide.calendar.domain.SmartEventResult
@@ -51,6 +52,7 @@ data class EditorState(
     val reminders: List<Int> = emptyList(),
     val kind: EventKind = EventKind.EVENT,
     val importance: Importance? = null,
+    val taskListId: Long? = null,
 ) {
     val isTask: Boolean get() = kind == EventKind.TASK
 
@@ -99,6 +101,9 @@ class EventEditorViewModel(
     private val initialText: String = handle["text"] ?: ""
     private val sharedDraft = dev.lmnaide.calendar.domain.SharedEventDraft.parse(handle["sharedEvent"])
     private val initialCalendar: Long = handle["calendar"] ?: Routes.NO_VALUE
+    private val initialTaskList: Long = handle["taskList"] ?: Routes.NO_VALUE
+    private val initialImportanceArg: String = handle["importance"] ?: ""
+    private var remindersCustomized = false
     var isSaving by mutableStateOf(false)
         private set
 
@@ -107,6 +112,9 @@ class EventEditorViewModel(
     val use24Hour = settings.use24Hour
 
     val calendars: StateFlow<List<CalendarEntity>> = repository.calendars
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val taskLists: StateFlow<List<TaskListEntity>> = repository.taskLists
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
     var state by mutableStateOf<EditorState?>(null)
@@ -160,6 +168,14 @@ class EventEditorViewModel(
         val calendar = calendars.firstOrNull { it.id == initialCalendar }
             ?: calendars.firstOrNull { it.id == settings.defaultCalendarId }
             ?: calendars.first()
+        val pickedImportance = when (initialImportanceArg) {
+            "NONE" -> null
+            "LOW" -> Importance.LOW
+            "MEDIUM" -> Importance.MEDIUM
+            "HIGH" -> Importance.HIGH
+            else -> calendar.defaultImportance
+        }
+        val pickedTaskList = initialTaskList.takeIf { it != Routes.NO_VALUE && initialTask }
         val blank = EditorState(
             people = initialPeople,
             allDay = initialAllDay,
@@ -168,7 +184,8 @@ class EventEditorViewModel(
             endDate = if (initialAllDay) start.toLocalDate() else end.toLocalDate(),
             endTime = end.toLocalTime(),
             calendarId = calendar.id,
-            importance = calendar.defaultImportance,
+            importance = pickedImportance,
+            taskListId = pickedTaskList,
             // Tasks remind when they're due; events use the default notification.
             reminders = if (initialTask) listOf(0) else calendar.newEventReminders(settings.defaultReminderMinutes),
             kind = if (initialTask) EventKind.TASK else EventKind.EVENT,
@@ -235,15 +252,17 @@ class EventEditorViewModel(
             reminders = event.reminders.sorted(),
             kind = event.kind,
             importance = event.importance,
+            taskListId = event.taskListId,
         )
     }
 
-    /** A new item follows its calendar's default importance and notifications, unless they were set by hand. */
+    /** Follows the target calendar's default importance and notifications unless set by hand. */
     fun setCalendar(calendar: CalendarEntity) = update { s ->
         val old = calendars.value.firstOrNull { it.id == s.calendarId }
-        val follows = isNew && s.importance == old?.defaultImportance
+        val follows = isNew && initialImportanceArg.isEmpty() && s.importance == old?.defaultImportance
         val appDefault = settings.defaultReminderMinutes
-        val remindersFollow = isNew && !s.isTask && old != null && s.reminders == old.newEventReminders(appDefault).distinct().sorted()
+        val oldDefault = old?.newEventReminders(appDefault)?.distinct()?.sorted()
+        val remindersFollow = !s.isTask && !remindersCustomized && (oldDefault == null || s.reminders.distinct().sorted() == oldDefault)
         s.copy(
             calendarId = calendar.id,
             importance = if (follows) calendar.defaultImportance else s.importance,
@@ -254,11 +273,29 @@ class EventEditorViewModel(
     /** Switching between event and task keeps the date and time, and picks sensible reminders. */
     fun setKind(kind: EventKind) = update { s ->
         if (s.kind == kind) return@update s
+        val calendar = calendars.value.firstOrNull { it.id == s.calendarId }
         val reminders = when {
+            kind == EventKind.TASK && !remindersCustomized -> listOf(0)
             kind == EventKind.TASK && s.reminders.isEmpty() -> listOf(0)
+            kind == EventKind.EVENT && !remindersCustomized && s.reminders == listOf(0) && calendar != null ->
+                calendar.newEventReminders(settings.defaultReminderMinutes).distinct().sorted()
             else -> s.reminders
         }
-        s.copy(kind = kind, reminders = reminders)
+        s.copy(
+            kind = kind,
+            reminders = reminders,
+            taskListId = if (kind == EventKind.TASK) s.taskListId else null,
+        )
+    }
+
+    fun addReminder(minutes: Int) {
+        remindersCustomized = true
+        update { it.copy(reminders = (it.reminders + minutes).distinct().sorted()) }
+    }
+
+    fun removeReminder(minutes: Int) {
+        remindersCustomized = true
+        update { it.copy(reminders = it.reminders - minutes) }
     }
 
     fun update(transform: (EditorState) -> EditorState) {
@@ -307,6 +344,7 @@ class EventEditorViewModel(
                     kind = s.kind,
                     completions = existing?.completions.orEmpty(),
                     importance = s.importance,
+                    taskListId = if (s.isTask) s.taskListId else null,
                 )
                 val latest = if (existing == null) null else repository.getEvent(eventId)
                 val merged = if (original != null && latest != null && initial != null) {

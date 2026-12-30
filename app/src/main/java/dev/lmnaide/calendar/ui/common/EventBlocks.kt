@@ -256,6 +256,7 @@ fun EventBar(
     now: LocalDateTime,
     modifier: Modifier = Modifier,
     fontSize: Int = 12,
+    compactMonth: Boolean = false,
     onClick: (() -> Unit)? = null,
 ) {
     val (background, content) = chipColors(occurrence, now)
@@ -264,7 +265,7 @@ fun EventBar(
             .clip(RoundedCornerShape(4.dp))
             .background(background)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 4.dp),
+            .padding(horizontal = if (compactMonth) 3.dp else 4.dp),
         contentAlignment = Alignment.CenterStart,
     ) {
         val text = chipText(maxHeight - 1.dp, fontSize + 2)
@@ -278,12 +279,13 @@ fun EventBar(
                 color = content,
                 textDecoration = occurrence.titleDecoration(),
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = !compactMonth,
+                overflow = if (compactMonth) TextOverflow.Clip else TextOverflow.Ellipsis,
                 style = LocalTextStyle.current.merge(TightLines),
                 modifier = Modifier.weight(1f, fill = false),
             )
             // After the title, as on grid blocks, so it isn't read as a second check circle in front of a task.
-            occurrence.event.importance?.let { ImportanceDot(it, content, size = 7.dp) }
+            occurrence.event.importance?.let { ImportanceDot(it, content, size = if (compactMonth) 6.dp else 7.dp) }
         }
     }
 }

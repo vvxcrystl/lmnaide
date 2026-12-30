@@ -130,11 +130,12 @@ fun QuickAddSheet(
     defaultDate: LocalDate,
     onDismiss: () -> Unit,
     onSaved: (link: EventLink, message: String, date: LocalDate) -> Unit,
-    onMoreOptions: (text: String, task: Boolean, calendarId: Long?, people: String) -> Unit,
+    onMoreOptions: (text: String, task: Boolean, calendarId: Long?, people: String, importance: String, taskListId: Long?) -> Unit,
     viewModel: QuickAddViewModel,
     initialText: String = "",
     /** Starts on Task or Event instead of letting the wording pick. */
     initialTask: Boolean? = null,
+    initialTaskListId: Long? = null,
     onClockAlarmMessage: ((String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
@@ -186,7 +187,7 @@ fun QuickAddSheet(
         val d = draft ?: return
         if (!canSave) return
         val c = calendar ?: return
-        viewModel.save(d, isTask, c, importance, people) { link ->
+        viewModel.save(d, isTask, c, importance, people, taskListId = if (isTask) initialTaskListId else null) { link ->
             val message = "${if (isTask) "Task" else "Event"} added · ${whenLabel(d, isTask, today, settings.use24Hour)}"
             // High-importance items ask Clock for an alarm while this activity is still in front.
             // Widget and shared-text hosts finish in onSaved, so the request goes first.
@@ -317,8 +318,13 @@ fun QuickAddSheet(
 
             Row(verticalAlignment = Alignment.CenterVertically) {
                 val saveButton = @Composable { Button(onClick = ::save, enabled = canSave) { Text("Save") } }
+                val importanceArg = when (importanceChoice) {
+                    IMPORTANCE_UNSET -> ""
+                    IMPORTANCE_NONE -> "NONE"
+                    else -> Importance.entries[importanceChoice].name
+                }
                 val moreOptions = @Composable {
-                    TextButton(onClick = { closeThen { onMoreOptions(input.trim(), isTask, calendar?.id, Converters().peopleToString(people)) } }) { Text("More options") }
+                    TextButton(onClick = { closeThen { onMoreOptions(input.trim(), isTask, calendar?.id, Converters().peopleToString(people), importanceArg, if (isTask) initialTaskListId else null) } }) { Text("More options") }
                 }
                 if (leftHanded) saveButton() else moreOptions()
                 Spacer(Modifier.weight(1f))

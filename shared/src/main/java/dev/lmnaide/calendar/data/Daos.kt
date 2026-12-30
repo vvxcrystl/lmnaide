@@ -39,6 +39,33 @@ interface CalendarDao {
 }
 
 @Dao
+interface TaskListDao {
+    @Query("SELECT * FROM task_lists ORDER BY sortOrder ASC, id ASC")
+    fun observeAll(): Flow<List<TaskListEntity>>
+
+    @Query("SELECT * FROM task_lists ORDER BY sortOrder ASC, id ASC")
+    suspend fun getAll(): List<TaskListEntity>
+
+    @Query("SELECT * FROM task_lists WHERE id = :id")
+    suspend fun get(id: Long): TaskListEntity?
+
+    @Insert
+    suspend fun insert(list: TaskListEntity): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(lists: List<TaskListEntity>)
+
+    @Update
+    suspend fun update(list: TaskListEntity)
+
+    @Delete
+    suspend fun delete(list: TaskListEntity)
+
+    @Query("DELETE FROM task_lists")
+    suspend fun deleteAll()
+}
+
+@Dao
 interface EventDao {
     @Query("SELECT * FROM events")
     fun observeAll(): Flow<List<EventEntity>>
@@ -48,6 +75,12 @@ interface EventDao {
 
     @Query("SELECT * FROM events WHERE calendarId = :calendarId")
     suspend fun getByCalendar(calendarId: Long): List<EventEntity>
+
+    @Query("SELECT * FROM events WHERE taskListId = :taskListId")
+    suspend fun getByTaskList(taskListId: Long): List<EventEntity>
+
+    @Query("UPDATE events SET taskListId = NULL WHERE taskListId = :taskListId")
+    suspend fun clearTaskList(taskListId: Long)
 
     @Query("SELECT * FROM events WHERE id = :id")
     fun observe(id: Long): Flow<EventEntity?>

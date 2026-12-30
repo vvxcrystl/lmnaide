@@ -38,7 +38,7 @@ class WidgetQuickAddActivity : ComponentActivity() {
                             Toast.makeText(this@WidgetQuickAddActivity, message, Toast.LENGTH_SHORT).show()
                             finish()
                         },
-                        onMoreOptions = { text, task, calendarId, people ->
+                        onMoreOptions = { text, task, calendarId, people, _, _ ->
                             startActivity(Intent(this@WidgetQuickAddActivity, MainActivity::class.java)
                                 .putExtra("widget_edit", true)
                                 .putExtra("widget_text", text)

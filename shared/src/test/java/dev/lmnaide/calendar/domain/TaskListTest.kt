@@ -28,11 +28,13 @@ class TaskListTest {
         calendarId: Long = personal.id,
         allDay: Boolean = false,
         importance: Importance? = null,
+        taskListId: Long? = null,
     ): EventEntity {
         val at = EventEntity.toStored(due.atTime(hour, 0), allDay, zone)
         return EventEntity(
             id = nextId++, calendarId = calendarId, title = title, start = at, end = at, allDay = allDay,
             kind = EventKind.TASK, importance = importance, recurrence = recurrence, completions = completions.map { it.toEpochDay() },
+            taskListId = taskListId,
         )
     }
 
@@ -97,5 +99,21 @@ class TaskListTest {
             listOf("Today high 2pm", "Today high 6pm", "Today high all-day", "Today med 10am", "Today none 9am"),
             titles(list.upcoming.single().second),
         )
+    }
+
+    @Test fun filtersTasksByAllDefaultAndCustomTaskLists() {
+        val events = listOf(
+            task("My task", today.plusDays(1)),
+            task("Errands task", today.plusDays(1), taskListId = 1L),
+            task("Project task", today.plusDays(2), taskListId = 2L),
+        )
+        val index = EventIndex(events, listOf(personal), showTasks = false)
+        fun titles(list: TaskList) =
+            (list.overdue + list.upcoming.flatMap { it.second } + list.completed).map { it.event.title }.sorted()
+
+        assertEquals(listOf("Errands task", "My task", "Project task"), titles(index.tasks(today, TaskListFilter.All)))
+        assertEquals(listOf("My task"), titles(index.tasks(today, TaskListFilter.Default)))
+        assertEquals(listOf("Errands task"), titles(index.tasks(today, TaskListFilter.Custom(1L))))
+        assertTrue(titles(index.tasks(today, TaskListFilter.Custom(99L))).isEmpty())
     }
 }

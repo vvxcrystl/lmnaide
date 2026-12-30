@@ -55,6 +55,7 @@ class WearSyncProtocolTest {
             importance = Importance.MEDIUM,
             people = listOf(EventPerson("Alex", "content://contacts/1")),
             createdProgrammatically = true,
+            taskListId = 5L,
         ),
         EventEntity(
             id = 43L,
@@ -106,6 +107,8 @@ class WearSyncProtocolTest {
         assertEquals(events[0].color, decoded.events[0].color)
         assertEquals(events[0].kind, decoded.events[0].kind)
         assertEquals(events[0].createdProgrammatically, decoded.events[0].createdProgrammatically)
+        assertEquals(events[0].taskListId, decoded.events[0].taskListId)
+        assertEquals(events[1].taskListId, decoded.events[1].taskListId)
     }
 
     @Test

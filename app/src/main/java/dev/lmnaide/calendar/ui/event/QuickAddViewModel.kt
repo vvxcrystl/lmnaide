@@ -38,7 +38,15 @@ class QuickAddViewModel(
     var isSaving by mutableStateOf(false)
         private set
 
-    fun save(draft: SmartEventDraft, task: Boolean, calendar: CalendarEntity, importance: Importance?, people: List<dev.lmnaide.calendar.contacts.EventPerson>, onSaved: (EventLink) -> Unit) {
+    fun save(
+        draft: SmartEventDraft,
+        task: Boolean,
+        calendar: CalendarEntity,
+        importance: Importance?,
+        people: List<dev.lmnaide.calendar.contacts.EventPerson>,
+        taskListId: Long? = null,
+        onSaved: (EventLink) -> Unit,
+    ) {
         if (isSaving) return
         isSaving = true
         viewModelScope.launch {
@@ -56,6 +64,7 @@ class QuickAddViewModel(
                         kind = if (task) EventKind.TASK else EventKind.EVENT,
                         importance = importance,
                         people = people,
+                        taskListId = if (task) taskListId else null,
                     ),
                 )
                 onSaved(EventLink(id, draft.start.toEpochSecond(ZoneOffset.UTC)))

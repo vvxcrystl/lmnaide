@@ -21,10 +21,11 @@ internal fun futureEventsNeedingReminderUpdate(
     appDefaultReminderMinutes: Int?,
     now: Instant = Instant.now(),
     zone: ZoneId = ZoneId.systemDefault(),
+    force: Boolean = false,
 ): List<EventEntity> {
     val oldReminders = previous.newEventReminders(appDefaultReminderMinutes).distinct().sorted()
     val newReminders = calendar.newEventReminders(appDefaultReminderMinutes).distinct().sorted()
-    if (oldReminders == newReminders) return emptyList()
+    if (!force && oldReminders == newReminders) return emptyList()
     return events
         .asSequence()
         .filter { it.calendarId == calendar.id && !it.isTask }

@@ -315,6 +315,16 @@ const EVENT_COLORS = [
   ["Lavender", 0xff7986cb],
   ["Grape", 0xff8e24aa],
   ["Graphite", 0xff616161],
+  ["Raspberry", 0xff880e4f],
+  ["Blossom", 0xffffd6e7],
+  ["Cocoa", 0xff5d4037],
+  ["Apricot", 0xffffe0b2],
+  ["Lagoon", 0xff006064],
+  ["Seafoam", 0xffb2dfdb],
+  ["Sapphire", 0xff0d47a1],
+  ["Sky", 0xffbbdefb],
+  ["Violet", 0xff4527a0],
+  ["Lilac", 0xffe1bee7],
 ].map(([label, argb]) => ({ label, argb: argb | 0 }));
 const IMPORTANCE = {
   LOW: { label: "Low", color: "#34A853" },
@@ -413,6 +423,15 @@ const calendars = () =>
 const calendarById = (id) => calendars().find((c) => c.id === id);
 const eventById = (id) =>
   records.find((r) => r.kind === "event" && r.id === id && !r.deleted);
+function defaultEventReminders(calendar) {
+  return [...(calendar?.data?.defaultReminders ?? [30])];
+}
+function sameReminders(a, b) {
+  return (
+    JSON.stringify([...new Set(a)].sort((x, y) => x - y)) ===
+    JSON.stringify([...new Set(b)].sort((x, y) => x - y))
+  );
+}
 
 /** Converts a stored time to local wall-clock time; all-day dates float in UTC. */
 function wall(ms, allDay) {
@@ -3513,6 +3532,7 @@ function openEditor({
   calendarId,
   draft,
   sharedEvent,
+  importance,
 }) {
   if (publicToken) return;
   const cals = calendars();
@@ -3577,8 +3597,9 @@ function openEditor({
       until: null,
       importance: calendar.data.defaultImportance,
       location: "",
-      // Tasks remind when they're due; events use the default notification.
-      reminders: task ? [0] : [30],
+      // Tasks remind when they're due; events use the calendar's default reminders.
+      reminders:
+        task || sharedEvent ? [0] : defaultEventReminders(calendar),
       calendarId: calendar.id,
       color: null,
       description: "",
@@ -3614,9 +3635,10 @@ function openEditor({
         endTime: minutesOf(end),
         recurrence: d.recurrence,
         until: d.recurrenceUntil == null ? null : fromEpochDay(d.recurrenceUntil),
-        reminders: d.kind === "TASK" ? [0] : [30],
+        reminders: d.kind === "TASK" ? [0] : defaultEventReminders(calendar),
       });
     }
+    if (importance !== undefined) state.importance = importance;
   }
   ed = { state, initial: JSON.stringify(state), series, opened, saving: false };
   renderEditor();
@@ -3952,13 +3974,20 @@ function renderEditor() {
             );
             if (!id) return;
             updateEditor((x) => {
-              // A new item follows its calendar's default importance, unless it was set by hand.
+              // A new item follows its calendar's default importance and reminders, unless set by hand.
               const old = calendarById(x.calendarId);
+              const next = calendarById(id);
               if (
                 !ed.series &&
                 x.importance === (old?.data.defaultImportance ?? null)
               )
-                x.importance = calendarById(id).data.defaultImportance;
+                x.importance = next.data.defaultImportance;
+              if (
+                !ed.series &&
+                x.kind !== "TASK" &&
+                sameReminders(x.reminders, defaultEventReminders(old))
+              )
+                x.reminders = defaultEventReminders(next);
               x.calendarId = id;
             });
           },
@@ -5327,7 +5356,7 @@ function openQuickAdd({ date } = {}) {
         recurrence: d.recurrence,
         recurrenceUntil: null,
         exceptions: [],
-        reminders: st.isTask ? [0] : [30],
+        reminders: st.isTask ? [0] : defaultEventReminders(st.calendar),
         kind: st.isTask ? "TASK" : "EVENT",
         completions: [],
         importance: st.importance,
@@ -5371,6 +5400,7 @@ function openQuickAdd({ date } = {}) {
           task: st.isTask,
           calendarId: st.calendar.id,
           draft: st.result.ok ? st.result.draft : null,
+          importance: st.importance,
         });
       }),
       saveButton,

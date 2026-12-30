@@ -101,6 +101,17 @@ class ClockAlarmPolicyTest {
         assertEquals(listOf(15), ClockAlarmPolicy.reminderMinutes(occurrence(importance = Importance.LOW, reminders = listOf(15))))
     }
 
+    @Test fun highImportanceEventWithThreeRemindersSetsAnAlarmForEachTime() {
+        val alarms = ClockAlarmPolicy.alarms(
+            occurrence("2026-10-16T13:30", reminders = listOf(30, 60, 90)),
+            zone,
+        )
+        assertEquals(
+            listOf(at("2026-10-16T12:00"), at("2026-10-16T12:30"), at("2026-10-16T13:00")),
+            alarms.map { it.at.toInstant() },
+        )
+    }
+
     @Test fun recurringAlarmUsesSelectedOccurrenceAndRespectsExceptions() {
         val base = occurrence().event.copy(recurrence = Recurrence.DAILY, exceptions = listOf(java.time.LocalDate.parse("2026-10-17").toEpochDay()))
         val day = java.time.LocalDate.parse("2026-10-18")

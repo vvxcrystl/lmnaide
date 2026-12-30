@@ -3,6 +3,7 @@ package dev.lmnaide.calendar.domain
 import dev.lmnaide.calendar.data.CalendarEntity
 import dev.lmnaide.calendar.data.EventEntity
 import dev.lmnaide.calendar.data.EventKind
+import dev.lmnaide.calendar.data.Importance
 import dev.lmnaide.calendar.data.Recurrence
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -178,5 +179,34 @@ class FutureCalendarRemindersTest {
         val result = futureEventsNeedingReminderUpdate(previous, renamed, listOf(future), appDefaultReminderMinutes = 30, now = now, zone = zone)
 
         assertTrue(result.isEmpty())
+    }
+
+    @Test
+    fun forceRepairsFutureHighImportanceEventWithOlderReminders() {
+        val current = calendar(defaultReminders = listOf(30, 60, 90))
+        val event = timedEvent(id = 1, start = "2026-12-06T10:00", reminders = listOf(30))
+            .copy(importance = Importance.HIGH)
+
+        val normal = futureEventsNeedingReminderUpdate(
+            previous = current,
+            calendar = current,
+            events = listOf(event),
+            appDefaultReminderMinutes = 30,
+            now = now,
+            zone = zone,
+        )
+        assertTrue(normal.isEmpty())
+
+        val repaired = futureEventsNeedingReminderUpdate(
+            previous = current,
+            calendar = current,
+            events = listOf(event),
+            appDefaultReminderMinutes = 30,
+            now = now,
+            zone = zone,
+            force = true,
+        )
+        assertEquals(listOf(1L), repaired.map { it.id })
+        assertEquals(listOf(30, 60, 90), repaired.single().reminders)
     }
 }

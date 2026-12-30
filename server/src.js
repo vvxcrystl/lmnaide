@@ -114,7 +114,7 @@ const validReminders = (value) =>
 function validate(change) {
   if (
     !change ||
-    !["calendar", "event"].includes(change.kind) ||
+    !["calendar", "event", "taskList"].includes(change.kind) ||
     typeof change.id !== "string" ||
     change.id.length > 200 ||
     !change.id ||
@@ -166,6 +166,13 @@ function validate(change) {
       ...(d.defaultReminders !== undefined ? { defaultReminders: d.defaultReminders } : {}),
     };
   }
+  if (change.kind === "taskList") {
+    text("name", 200, true);
+    if (d.sortOrder !== undefined) int("sortOrder");
+    const sortOrder = d.sortOrder ?? 0;
+    if (sortOrder < 0 || sortOrder > 100000) fail(400, "Invalid sortOrder");
+    return { name: d.name, sortOrder };
+  }
   text("title", 1000);
   text("description", 20000);
   text("location", 2000);
@@ -210,8 +217,15 @@ function validate(change) {
     )
       fail(400, `Invalid ${key}`);
   if (!validReminders(d.reminders)) fail(400, "Invalid reminders");
+  if (
+    d.taskListId != null &&
+    (typeof d.taskListId !== "string" ||
+      d.taskListId.length === 0 ||
+      d.taskListId.length > 200)
+  )
+    fail(400, "Invalid taskListId");
   // Device-specific contact lookup URIs never leave the device.
-  return Object.fromEntries(
+  const record = Object.fromEntries(
     [
       "calendarId",
       "title",
@@ -230,6 +244,8 @@ function validate(change) {
       "importance",
     ].map((k) => [k, d[k] ?? null]),
   );
+  record.taskListId = d.kind === "TASK" ? (d.taskListId ?? null) : null;
+  return record;
 }
 export function resolvePublicUrl({ publicUrl = "", domain = "" } = {}) {
   if (!publicUrl && domain) {
@@ -619,6 +635,8 @@ export function createApp({
       b.changes.length > 1000
     )
       fail(400, "Invalid sync request");
+    const includeTaskLists =
+      Array.isArray(b.capabilities) && b.capabilities.includes("taskLists");
     const changes = b.changes
       .map((c) => {
         const operationId =
@@ -637,7 +655,31 @@ export function createApp({
               c.group.length > 250)
           )
             fail(400, "Invalid group");
-          return { ...c, data: validate(c) };
+          let change = c;
+          if (
+            c.kind === "event" &&
+            !c.deleted &&
+            c.data &&
+            typeof c.data === "object" &&
+            !Array.isArray(c.data) &&
+            (!Object.hasOwn(c.data, "taskListId") ||
+              c.data.taskListId === undefined)
+          ) {
+            const existingRow = db
+              .prepare(
+                "SELECT deleted,data FROM records WHERE userId=? AND kind='event' AND id=?",
+              )
+              .get(userId, c.id);
+            if (existingRow && !existingRow.deleted && existingRow.data) {
+              const existing = JSON.parse(existingRow.data);
+              if (existing.taskListId !== undefined)
+                change = {
+                  ...c,
+                  data: { ...c.data, taskListId: existing.taskListId },
+                };
+            }
+          }
+          return { ...change, data: validate(change) };
         } catch (error) {
           if (operationId !== undefined)
             error.operationId = operationId.slice(0, 250);
@@ -852,6 +894,24 @@ export function createApp({
                 ).run(nextVersion(), userId, e.id);
               }
             }
+            if (c.kind === "taskList" && c.deleted) {
+              for (const e of db
+                .prepare(
+                  "SELECT * FROM records WHERE userId=? AND kind='event' AND deleted=0 AND json_extract(data,'$.taskListId')=?",
+                )
+                .all(userId, c.id)) {
+                const data = JSON.parse(e.data);
+                archive(userId, "event", e.id, e.data, 0, "task-list-deleted");
+                db.prepare(
+                  "UPDATE records SET data=?,version=? WHERE userId=? AND kind='event' AND id=?",
+                ).run(
+                  JSON.stringify({ ...data, taskListId: null }),
+                  nextVersion(),
+                  userId,
+                  e.id,
+                );
+              }
+            }
           }
         }
         db.prepare(
@@ -920,6 +980,46 @@ export function createApp({
         }
       }
 
+      if (apiWrite && Array.isArray(apiWrite.propagateDefaultReminders)) {
+        const reminders = [
+          ...new Set(apiWrite.propagateDefaultReminders),
+        ].sort((a, b) => a - b);
+        const remindersKey = JSON.stringify(reminders);
+        const now = Date.now();
+        const todayDay = Math.floor(now / 86400000);
+        const rows = db
+          .prepare(
+            "SELECT * FROM records WHERE userId=? AND kind='event' AND deleted=0 AND json_extract(data,'$.calendarId')=?",
+          )
+          .all(userId, apiWrite.id);
+        for (const row of rows) {
+          const data = JSON.parse(row.data);
+          if ((data.kind ?? "EVENT") === "TASK") continue;
+          const recurring = (data.recurrence ?? "NONE") !== "NONE";
+          const future =
+            data.end > now ||
+            (recurring &&
+              (data.recurrenceUntil == null ||
+                data.recurrenceUntil >= todayDay));
+          if (!future) continue;
+          const currentKey = JSON.stringify(
+            [...new Set(Array.isArray(data.reminders) ? data.reminders : [])].sort(
+              (a, b) => a - b,
+            ),
+          );
+          if (currentKey === remindersKey) continue;
+          archive(userId, "event", row.id, row.data, 0, "previous");
+          db.prepare(
+            "UPDATE records SET data=?,version=? WHERE userId=? AND kind='event' AND id=?",
+          ).run(
+            JSON.stringify({ ...data, reminders }),
+            nextVersion(),
+            userId,
+            row.id,
+          );
+        }
+      }
+
       const pageLimit = 500;
       const responseLimit = 1024 * 1024;
       const conflictsJson = JSON.stringify(conflicts);
@@ -929,13 +1029,16 @@ export function createApp({
         ) - 2;
       const page = [];
       let pageBytes = 0;
+      const taskListFilter = includeTaskLists ? "" : "AND kind != 'taskList'";
       const pageRows = db
         .prepare(
-          "SELECT * FROM records WHERE userId=? AND version>? ORDER BY version LIMIT 500",
+          `SELECT * FROM records WHERE userId=? AND version>? ${taskListFilter} ORDER BY version LIMIT 500`,
         )
         .all(userId, b.cursor);
       const hasAfter = (version) => !!db
-        .prepare("SELECT 1 FROM records WHERE userId=? AND version>? LIMIT 1")
+        .prepare(
+          `SELECT 1 FROM records WHERE userId=? AND version>? ${taskListFilter} LIMIT 1`,
+        )
         .get(userId, version);
       for (const row of pageRows) {
         const rowBytes = Buffer.byteLength(JSON.stringify(encode(row)));
@@ -966,6 +1069,7 @@ export function createApp({
           .prepare("SELECT * FROM records WHERE userId=? AND kind=? AND id=?")
           .get(userId, c.kind, c.id);
         if (!row) continue;
+        if (!includeTaskLists && row.kind === "taskList") continue;
         const key = row.kind + ":" + row.id;
         if (map.has(key)) continue;
         if (row.version > b.cursor &&
@@ -1060,12 +1164,54 @@ export function createApp({
       if (input.version !== latest.version) fail(409, "Record changed. Fetch it again before saving.");
       current = latest;
     }
+    const existingData = creating ? null : JSON.parse(current.data);
+    let parentCalendar = null;
+    if (
+      creating &&
+      kind === "event" &&
+      typeof input.calendarId === "string"
+    ) {
+      const row = db
+        .prepare(
+          "SELECT data FROM records WHERE userId=? AND kind='calendar' AND id=? AND deleted=0",
+        )
+        .get(userId, input.calendarId);
+      if (row?.data) parentCalendar = JSON.parse(row.data);
+    }
     const defaults = kind === "calendar"
       ? { color: -13388167, visible: true, keywords: "", defaultImportance: null }
-      : { title: "", description: "", location: "", allDay: false, color: null,
-          recurrence: "NONE", recurrenceUntil: null, exceptions: [], reminders: [],
-          kind: "EVENT", completions: [], importance: null };
-    const data = { ...(creating ? defaults : JSON.parse(current.data)), ...input };
+      : kind === "taskList"
+        ? { name: "", sortOrder: 0 }
+        : { title: "", description: "", location: "", allDay: false, color: null,
+            recurrence: "NONE", recurrenceUntil: null, exceptions: [], reminders: [],
+            kind: "EVENT", completions: [], importance: null, taskListId: null };
+    if (
+      creating &&
+      kind === "event" &&
+      (input.kind ?? "EVENT") !== "TASK"
+    ) {
+      if (input.reminders === undefined)
+        defaults.reminders = Array.isArray(parentCalendar?.defaultReminders)
+          ? [...parentCalendar.defaultReminders]
+          : [];
+      if (input.importance === undefined)
+        defaults.importance = parentCalendar?.defaultImportance ?? null;
+    }
+    const data = { ...(creating ? defaults : existingData), ...input };
+    if (
+      creating &&
+      kind === "event" &&
+      (input.kind ?? "EVENT") !== "TASK"
+    ) {
+      if (input.reminders === undefined) data.reminders = defaults.reminders;
+      if (input.importance === undefined) data.importance = defaults.importance;
+    }
+    if (
+      !creating &&
+      kind === "event" &&
+      (!Object.hasOwn(input, "taskListId") || input.taskListId === undefined)
+    )
+      data.taskListId = existingData.taskListId ?? null;
     const deleted = method === "DELETE";
     const change = { kind, id, baseVersion: creating ? 0 : input.version,
       deleted, data: deleted ? null : data, operationId: randomUUID() };
@@ -1073,7 +1219,25 @@ export function createApp({
     if (kind === "event" && !deleted && !db.prepare(
       "SELECT 1 FROM records WHERE userId=? AND kind='calendar' AND id=? AND deleted=0",
     ).get(userId, change.data.calendarId)) fail(400, "Calendar does not exist.");
-    return applySync(userId, { cursor: 0, changes: [change] }, { kind, id, creating });
+    let propagateDefaultReminders;
+    if (kind === "calendar" && !creating && !deleted) {
+      const before = JSON.stringify(existingData.defaultReminders ?? null);
+      const after = JSON.stringify(change.data.defaultReminders ?? null);
+      if (before !== after && Array.isArray(change.data.defaultReminders))
+        propagateDefaultReminders = change.data.defaultReminders;
+    }
+    return applySync(
+      userId,
+      { cursor: 0, changes: [change] },
+      {
+        kind,
+        id,
+        creating,
+        ...(propagateDefaultReminders !== undefined
+          ? { propagateDefaultReminders }
+          : {}),
+      },
+    );
   };
   const mcp = createMcpHandler({
     db,
@@ -1487,7 +1651,7 @@ export function createApp({
       const allowedForApiToken =
         path === "/api/v1/sync" ||
         (req.method === "GET" && path === "/api/v1/history") ||
-        /^\/api\/v1\/(calendars|events)(?:\/[^/]+)?$/.test(path);
+        /^\/api\/v1\/(calendars|events|task-lists)(?:\/[^/]+)?$/.test(path);
       if (isApiToken && !allowedForApiToken)
         fail(403, "API tokens can only access calendar data.");
       if (isApiToken) {
@@ -1669,10 +1833,17 @@ export function createApp({
         });
       // REST writes use the sync transaction in applySync, including history,
       // quotas, calendar deletion cascades and the version counter.
-      const resource = path.match(/^\/api\/v1\/(calendars|events)(?:\/([^/]+))?$/);
+      const resource = path.match(
+        /^\/api\/v1\/(calendars|events|task-lists)(?:\/([^/]+))?$/,
+      );
       if (resource) {
         takeLimit(`api:${userId}`, 90);
-        const kind = resource[1] === "calendars" ? "calendar" : "event";
+        const kind =
+          resource[1] === "calendars"
+            ? "calendar"
+            : resource[1] === "task-lists"
+              ? "taskList"
+              : "event";
         let id;
         try { id = resource[2] && decodeURIComponent(resource[2]); }
         catch { fail(400, "Invalid record ID"); }
@@ -1684,9 +1855,13 @@ export function createApp({
           const calendarId = kind === "event" ? query.get("calendarId") : null;
           return send(200, apiList(userId, kind, { cursor, limit, calendarId }));
         }
+        const updateMethod = kind === "taskList" ? "PUT" : "PATCH";
         if (!((req.method === "POST" && !id) ||
-              (["PATCH", "DELETE"].includes(req.method) && id)))
-          fail(405, "Use GET, POST, PATCH or DELETE for this resource.");
+              ([updateMethod, "DELETE"].includes(req.method) && id)))
+          fail(
+            405,
+            `Use GET, POST, ${updateMethod} or DELETE for this resource.`,
+          );
         const input = await body();
         const result = apiMutate(userId, kind, req.method, id, input);
         return send(result.status, result.body);

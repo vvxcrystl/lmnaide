@@ -17,7 +17,17 @@ enum class EventColors(val label: String, val argb: Int) {
     Blueberry("Blueberry", EventColorArgb.BLUEBERRY),
     Lavender("Lavender", EventColorArgb.LAVENDER),
     Grape("Grape", EventColorArgb.GRAPE),
-    Graphite("Graphite", EventColorArgb.GRAPHITE);
+    Graphite("Graphite", EventColorArgb.GRAPHITE),
+    Raspberry("Raspberry", EventColorArgb.RASPBERRY),
+    Blossom("Blossom", EventColorArgb.BLOSSOM),
+    Cocoa("Cocoa", EventColorArgb.COCOA),
+    Apricot("Apricot", EventColorArgb.APRICOT),
+    Lagoon("Lagoon", EventColorArgb.LAGOON),
+    Seafoam("Seafoam", EventColorArgb.SEAFOAM),
+    Sapphire("Sapphire", EventColorArgb.SAPPHIRE),
+    Sky("Sky", EventColorArgb.SKY),
+    Violet("Violet", EventColorArgb.VIOLET),
+    Lilac("Lilac", EventColorArgb.LILAC);
 
     val color: Color get() = Color(argb)
 

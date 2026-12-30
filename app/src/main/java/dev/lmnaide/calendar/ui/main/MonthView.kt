@@ -1,5 +1,7 @@
 package dev.lmnaide.calendar.ui.main
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,37 +14,40 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.lmnaide.calendar.domain.EventIndex
-import dev.lmnaide.calendar.ui.common.DayNumber
 import dev.lmnaide.calendar.ui.common.EventBar
 import dev.lmnaide.calendar.ui.common.Fmt
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.YearMonth
-import java.time.temporal.ChronoUnit
 import java.time.temporal.TemporalAdjusters
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-private val DateHeaderHeight = 26.dp
-private val ChipHeight = 17.dp
-private val ChipSpacing = 1.dp
+private val DateHeaderHeight = 32.dp
+private val ChipHeight = 18.dp
+private val ChipSpacing = 2.dp
+private val CellGap = 2.dp
+private val CellCorner = 8.dp
+private const val MONTH_WEEKS = 6
 
 @Composable
 fun MonthView(
@@ -58,8 +63,8 @@ fun MonthView(
     val pagerState = rememberPagerState(initialPage = MonthPaging.pageOf(selectedDate)) { PAGE_COUNT }
     PagerDateSync(pagerState, selectedDate, today, MonthPaging::pageOf, MonthPaging::rangeOf, onSelectDate, onVisibleRange)
 
-    Column(Modifier.fillMaxSize()) {
-        WeekdayHeader(weekStart)
+    Column(Modifier.fillMaxSize().padding(horizontal = CellGap)) {
+        WeekdayHeader(weekStart, fullAbbrev = true, highlightDay = today.dayOfWeek)
         HorizontalPager(
             state = pagerState,
             key = { it },
@@ -71,13 +76,22 @@ fun MonthView(
 }
 
 @Composable
-internal fun WeekdayHeader(weekStart: DayOfWeek, modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(vertical = 6.dp)) {
+internal fun WeekdayHeader(
+    weekStart: DayOfWeek,
+    modifier: Modifier = Modifier,
+    fullAbbrev: Boolean = false,
+    highlightDay: DayOfWeek? = null,
+) {
+    Row(modifier.fillMaxWidth().padding(vertical = 8.dp)) {
         for (i in 0L until 7L) {
+            val day = weekStart.plus(i)
+            val label = Fmt.weekdayShort(day)
+            val highlighted = highlightDay == day
             Text(
-                Fmt.weekdayShort(weekStart.plus(i)).take(1),
+                if (fullAbbrev) label else label.take(1),
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (highlighted) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (highlighted) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
                 modifier = Modifier.weight(1f),
             )
@@ -95,18 +109,17 @@ private fun MonthPage(
     onOpenDay: (LocalDate) -> Unit,
 ) {
     val firstCell = month.atDay(1).with(TemporalAdjusters.previousOrSame(weekStart))
-    val weeks = ((ChronoUnit.DAYS.between(firstCell, month.atEndOfMonth()) / 7) + 1).toInt()
     val lanesByWeek by produceState(
-        initialValue = List(weeks) { emptyList<LaneItem>() },
+        initialValue = List(MONTH_WEEKS) { emptyList<LaneItem>() },
         index, month, weekStart,
     ) {
         value = withContext(Dispatchers.Default) {
-            val all = index.occurrences(firstCell, firstCell.plusWeeks(weeks.toLong()).minusDays(1))
-            List(weeks) { week -> assignLanes(all, firstCell.plusWeeks(week.toLong()), 7) }
+            val all = index.occurrences(firstCell, firstCell.plusWeeks(MONTH_WEEKS.toLong()).minusDays(1))
+            List(MONTH_WEEKS) { week -> assignLanes(all, firstCell.plusWeeks(week.toLong()), 7) }
         }
     }
     Column(Modifier.fillMaxSize()) {
-        for (week in 0 until weeks) {
+        for (week in 0 until MONTH_WEEKS) {
             WeekRow(
                 firstDay = firstCell.plusWeeks(week.toLong()),
                 month = month,
@@ -130,20 +143,13 @@ private fun WeekRow(
     onOpenDay: (LocalDate) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val lineColor = MaterialTheme.colorScheme.outlineVariant
-    BoxWithConstraints(
-        modifier
-            .fillMaxWidth()
-            .drawBehind {
-                drawLine(lineColor, Offset.Zero, Offset(size.width, 0f), 1.dp.toPx())
-                for (d in 1 until 7) {
-                    val x = size.width * d / 7
-                    drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), 1.dp.toPx())
-                }
-            },
-    ) {
+    val colors = MaterialTheme.colorScheme
+    val cellShape = RoundedCornerShape(CellCorner)
+    val sameSurface = colors.surfaceContainerLow == colors.surface
+    val borderColor = colors.outlineVariant.copy(alpha = 0.35f)
+    BoxWithConstraints(modifier.fillMaxWidth()) {
         val columnWidth = maxWidth / 7
-        val maxLanes = ((maxHeight - DateHeaderHeight) / (ChipHeight + ChipSpacing)).toInt().coerceAtLeast(1)
+        val maxLanes = ((maxHeight - DateHeaderHeight - CellGap) / (ChipHeight + ChipSpacing)).toInt().coerceAtLeast(1)
         val laneCount = (items.maxOfOrNull { it.lane } ?: -1) + 1
         // When everything doesn't fit, the last visible lane becomes a "+N" summary.
         val shownLanes = if (laneCount <= maxLanes) laneCount else maxLanes - 1
@@ -155,16 +161,18 @@ private fun WeekRow(
                     Modifier
                         .weight(1f)
                         .fillMaxHeight()
+                        .padding(CellGap / 2)
+                        .clip(cellShape)
+                        .background(colors.surfaceContainerLow)
+                        .then(if (sameSurface) Modifier.border(0.5.dp, borderColor, cellShape) else Modifier)
                         .clickable { onOpenDay(date) },
                     contentAlignment = Alignment.TopCenter,
                 ) {
-                    DayNumber(
-                        date,
-                        today,
-                        size = 22.dp,
-                        fontSize = 12,
+                    MonthDayNumber(
+                        date = date,
+                        today = today,
                         dimmed = YearMonth.from(date) != month,
-                        modifier = Modifier.padding(top = 2.dp),
+                        modifier = Modifier.padding(top = 5.dp),
                     )
                 }
             }
@@ -174,12 +182,13 @@ private fun WeekRow(
             EventBar(
                 occurrence = item.occurrence,
                 now = now,
-                fontSize = 10,
+                fontSize = 11,
+                compactMonth = true,
                 modifier = Modifier
                     .offset(x = columnWidth * item.startCol, y = DateHeaderHeight + (ChipHeight + ChipSpacing) * item.lane)
                     .width(columnWidth * (item.endCol - item.startCol + 1))
                     .height(ChipHeight)
-                    .padding(horizontal = 1.5.dp),
+                    .padding(horizontal = 2.dp),
             )
         }
 
@@ -190,7 +199,8 @@ private fun WeekRow(
                     Text(
                         "+$hidden",
                         fontSize = 10.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.onSurfaceVariant,
                         modifier = Modifier
                             .offset(x = columnWidth * col, y = DateHeaderHeight + (ChipHeight + ChipSpacing) * shownLanes)
                             .width(columnWidth)
@@ -200,5 +210,37 @@ private fun WeekRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MonthDayNumber(
+    date: LocalDate,
+    today: LocalDate,
+    dimmed: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isToday = date == today
+    val content = when {
+        isToday -> colors.onPrimary
+        dimmed -> colors.onSurfaceVariant.copy(alpha = 0.55f)
+        else -> colors.onSurface
+    }
+    Box(
+        modifier
+            .widthIn(min = 34.dp)
+            .height(21.dp)
+            .clip(RoundedCornerShape(50))
+            .background(if (isToday) colors.primary else Color.Transparent),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            date.dayOfMonth.toString(),
+            fontSize = 12.sp,
+            fontWeight = if (isToday) FontWeight.SemiBold else FontWeight.Medium,
+            fontFamily = MaterialTheme.typography.bodyLarge.fontFamily,
+            color = content,
+        )
     }
 }
