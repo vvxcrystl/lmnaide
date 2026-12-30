@@ -95,8 +95,8 @@ class WearSyncProtocolTest {
         assertEquals(snapshot.showTasks, decoded.showTasks)
         assertEquals(snapshot.themeName, decoded.themeName)
         assertEquals(calendars, decoded.calendars)
-        // People stay on the phone; every other event field and ID survives 1:1.
-        assertEquals(events.map { it.copy(people = emptyList()) }, decoded.events)
+        // People and phone-only taskListId stay on the phone; every other event field and ID survives 1:1.
+        assertEquals(events.map { it.copy(people = emptyList(), taskListId = null) }, decoded.events)
         assertEquals(events.map { it.id }, decoded.events.map { it.id })
         assertEquals(events[0].recurrence, decoded.events[0].recurrence)
         assertEquals(events[0].exceptions, decoded.events[0].exceptions)
@@ -107,8 +107,8 @@ class WearSyncProtocolTest {
         assertEquals(events[0].color, decoded.events[0].color)
         assertEquals(events[0].kind, decoded.events[0].kind)
         assertEquals(events[0].createdProgrammatically, decoded.events[0].createdProgrammatically)
-        assertEquals(events[0].taskListId, decoded.events[0].taskListId)
-        assertEquals(events[1].taskListId, decoded.events[1].taskListId)
+        assertEquals(null, decoded.events[0].taskListId)
+        assertEquals(null, decoded.events[1].taskListId)
     }
 
     @Test

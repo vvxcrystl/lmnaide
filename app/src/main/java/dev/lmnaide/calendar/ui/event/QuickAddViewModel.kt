@@ -51,6 +51,9 @@ class QuickAddViewModel(
         isSaving = true
         viewModelScope.launch {
             try {
+                val validTaskListId = if (task) {
+                    taskListId?.takeIf { id -> repository.getAllTaskLists().any { it.id == id } }
+                } else null
                 val id = repository.saveEvent(
                     EventEntity(
                         calendarId = calendar.id,
@@ -64,7 +67,7 @@ class QuickAddViewModel(
                         kind = if (task) EventKind.TASK else EventKind.EVENT,
                         importance = importance,
                         people = people,
-                        taskListId = if (task) taskListId else null,
+                        taskListId = validTaskListId,
                     ),
                 )
                 onSaved(EventLink(id, draft.start.toEpochSecond(ZoneOffset.UTC)))

@@ -326,6 +326,9 @@ class EventEditorViewModel(
             try {
                 val existing = series
                 val original = originalEvent
+                val validTaskListId = if (s.isTask) {
+                    s.taskListId?.takeIf { id -> repository.getAllTaskLists().any { it.id == id } }
+                } else null
                 val edited = EventEntity(
                     id = eventId,
                     calendarId = s.calendarId,
@@ -344,7 +347,7 @@ class EventEditorViewModel(
                     kind = s.kind,
                     completions = existing?.completions.orEmpty(),
                     importance = s.importance,
-                    taskListId = if (s.isTask) s.taskListId else null,
+                    taskListId = validTaskListId,
                 )
                 val latest = if (existing == null) null else repository.getEvent(eventId)
                 val merged = if (original != null && latest != null && initial != null) {

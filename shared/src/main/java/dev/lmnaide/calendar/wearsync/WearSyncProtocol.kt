@@ -217,7 +217,6 @@ object WearSyncProtocol {
         put("completions", JSONArray().apply { event.completions.forEach { put(it) } })
         put("importance", event.importance?.name ?: JSONObject.NULL)
         put("createdProgrammatically", event.createdProgrammatically)
-        put("taskListId", event.taskListId ?: JSONObject.NULL)
     }
 
     private fun eventFromJson(json: JSONObject): EventEntity = EventEntity(
@@ -237,10 +236,10 @@ object WearSyncProtocol {
         kind = enumOrNull<EventKind>(json.optStringOrNull("kind")) ?: EventKind.EVENT,
         completions = json.optJSONArray("completions").longs(),
         importance = json.optStringOrNull("importance")?.let { enumOrNull<Importance>(it) },
-        // People are device-local contacts and never leave the phone.
+        // People and task-list FKs stay phone-local; watch snapshots don't mirror task_lists.
         people = emptyList(),
         createdProgrammatically = json.optBoolean("createdProgrammatically", false),
-        taskListId = json.optNullableLong("taskListId"),
+        taskListId = null,
     )
 
     private inline fun <reified T : Enum<T>> enumOrNull(name: String?): T? =

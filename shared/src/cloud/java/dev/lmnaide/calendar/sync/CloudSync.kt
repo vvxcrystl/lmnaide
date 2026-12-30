@@ -642,8 +642,9 @@ class CloudSync(
                         var recoveredNow = 0
                         var validationFailure: SyncValidationFailure? = null
                         try {
+                            val needTaskListBackfill = !prefs.getBoolean("synced_task_lists_v1", false)
                             visitSyncPages(
-                                initialCursor = prefs.getLong("cursor", 0),
+                                initialCursor = if (needTaskListBackfill) 0L else prefs.getLong("cursor", 0),
                                 request = { cursor, includeChanges ->
                                     request(
                                         prefs.getString("server", "").orEmpty(),
@@ -660,10 +661,13 @@ class CloudSync(
                                 applyPage = { response ->
                                     conflictCount += response.optJSONArray("conflicts")?.length() ?: 0
                                     recoveredNow += apply(response.getJSONArray("records"), sent)
-                                    prefs.edit()
+                                    val editor = prefs.edit()
                                         .putLong("cursor", response.getLong("cursor"))
                                         .putLong("lastSync", System.currentTimeMillis())
-                                        .commit()
+                                    if (!response.optBoolean("more", false)) {
+                                        editor.putBoolean("synced_task_lists_v1", true)
+                                    }
+                                    editor.commit()
                                 },
                             )
                         } catch (e: SyncValidationFailure) {
