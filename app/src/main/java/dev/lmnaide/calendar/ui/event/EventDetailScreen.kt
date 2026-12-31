@@ -74,6 +74,9 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -239,11 +242,19 @@ fun EventDetailScreen(
                     Text("${importance.label} importance", style = MaterialTheme.typography.bodyLarge)
                 }
             }
-            if (event.importance == Importance.HIGH) {
+            val highAlarms = if (event.importance == Importance.HIGH) {
                 val now = rememberNow()
                 val revisions by viewModel.clockRevisions.collectAsStateWithLifecycle()
-                val alarms = remember(occurrence, now, revisions) { viewModel.clockAlarms(occurrence) }
-                ClockAlarmRow(alarms, settings.use24Hour, today) {
+                remember(occurrence, now, revisions) { viewModel.clockAlarms(occurrence) }
+            } else emptyList()
+            if (highAlarms.isNotEmpty()) {
+                ClockAlarmRow(
+                    alarms = highAlarms,
+                    allDay = event.allDay,
+                    eventDate = occurrence.startDate,
+                    use24h = settings.use24Hour,
+                    today = today,
+                ) {
                     scope.launch {
                         sendClockAlarms(context, EventLink(event.id, occurrence.instanceId), manual = true)
                             ?.let { showClockAlarmMessage(context, it) }
@@ -261,7 +272,7 @@ fun EventDetailScreen(
                     Text(event.location, style = MaterialTheme.typography.bodyLarge)
                 }
             }
-            if (event.reminders.isNotEmpty()) {
+            if (highAlarms.isEmpty() && event.reminders.isNotEmpty()) {
                 DetailRow(icon = Icons.Outlined.Notifications) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         event.reminders.sorted().forEach {
@@ -365,30 +376,51 @@ fun EventDetailScreen(
 }
 
 /**
- * Where each Clock alarm stands for a high-importance occurrence. Clock only takes a time of day, so
- * lmnaide sends each alarm a day ahead. Passed alarms aren't shown.
+ * Combined notifications and Clock alarms row for an upcoming high-importance occurrence.
+ * Shows each reminder offset alongside its exact clock time (omitting the date when same-day).
  */
 @Composable
-private fun ClockAlarmRow(alarms: List<ClockAlarmState>, use24h: Boolean, today: LocalDate, onSend: () -> Unit) {
+private fun ClockAlarmRow(
+    alarms: List<ClockAlarmState>,
+    allDay: Boolean,
+    eventDate: LocalDate,
+    use24h: Boolean,
+    today: LocalDate,
+    onSend: () -> Unit,
+) {
     if (alarms.isEmpty()) return
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
     DetailRow(icon = Icons.Outlined.Alarm) {
-        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             alarms.forEach { (alarm, status, sent) ->
                 val day = alarm.at.toLocalDate()
-                val time = Fmt.time(alarm.at.toLocalTime(), use24h) + if (day == today) "" else ", ${Fmt.dayMedium(day, today)}"
-                Text("Clock alarm at $time", style = MaterialTheme.typography.bodyLarge)
+                val clockTime = Fmt.time(alarm.at.toLocalTime(), use24h) +
+                    if (day == eventDate) "" else ", ${Fmt.dayMedium(day, today)}"
+                val offset = Fmt.reminder(alarm.minutes, allDay, use24h)
                 val subtitle = when {
                     status == ClockAlarmStatus.UNSUPPORTED_TIME -> "Clock can't use this time because of a clock change"
                     status == ClockAlarmStatus.TOO_EARLY -> null
                     sent -> "Added to Clock"
                     else -> "Not in Clock yet"
                 }
-                if (subtitle != null) {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
-                        subtitle,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        buildAnnotatedString {
+                            append(offset)
+                            append(" ")
+                            withStyle(SpanStyle(color = muted)) {
+                                append("($clockTime)")
+                            }
+                        },
+                        style = MaterialTheme.typography.bodyLarge,
                     )
+                    if (subtitle != null) {
+                        Text(
+                            subtitle,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = muted,
+                        )
+                    }
                 }
             }
             if (alarms.any { it.status == ClockAlarmStatus.READY && !it.sent }) {
